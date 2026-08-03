@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoFlow Manager — Clima e Previsão</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+</head>
+<body>
+
+  <button class="btn-sidebar" onclick="toggleSidebar()" id="btn-sidebar">☰</button>
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="fecharSidebar()"></div>
+  <aside class="sidebar" id="sidebar">
+  <div class="sidebar-logo">
+    <div class="sidebar-logo-icon">☀️</div>
+    <div class="sidebar-logo-txt">EcoFlow</div>
+    <button onclick="fecharSidebar()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text2);padding:4px 6px;border-radius:6px;line-height:1" title="Fechar">✕</button>
+  </div>
+    <a href="index.html"      class="nav-link"><span class="nav-icon">📊</span> Dashboard</a>
+    <a href="previsao.html"   class="nav-link active"><span class="nav-icon">🌤️</span> Clima e Previsão</a>
+    <a href="relatorios.html" class="nav-link"><span class="nav-icon">📈</span> Relatórios</a>
+    <a href="paineis.html"    class="nav-link"><span class="nav-icon">☀️</span> Painéis</a>
+  </aside>
+
+  <header class="header">
+    <div class="logo">
+      <div class="logo-icon">☀️</div>
+      <div>
+        <div class="logo-name">EcoFlow Manager</div>
+        <div class="logo-sub">Clima e Previsão — Paracambi, RJ</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div style="display:flex;gap:6px;align-items:center">
+        <input id="input-cidade" type="text" placeholder="Buscar cidade..." class="input-field" style="width:160px;padding:7px 12px;font-size:12px" onkeydown="if(event.key==='Enter') buscarCidade()">
+        <button onclick="buscarCidade()" class="theme-toggle" style="width:auto;padding:0 14px">🔍</button>
+      </div>
+      <button class="theme-toggle" id="theme-toggle">☀️</button>
+      <div class="status-pill">
+        <div class="pulse"></div>
+        <span id="ultima-atualizacao">Carregando...</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="two-grid">
+    <div class="card" style="display:flex;align-items:center;gap:24px">
+      <div style="font-size:72px;line-height:1" id="clima-icon-big">🌤️</div>
+      <div>
+        <div style="font-family:var(--mono);font-size:52px;font-weight:700;color:var(--text);line-height:1" id="clima-temp-big">--°C</div>
+        <div style="font-size:16px;color:var(--text2);margin-top:6px" id="clima-desc-big">Carregando...</div>
+        <div style="font-size:12px;color:var(--text3);margin-top:4px">Paracambi, RJ — Brasil</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Condições atuais</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="roi-item"><div class="roi-label">💧 Umidade</div><div class="roi-value" id="c-umidade">--%</div></div>
+        <div class="roi-item"><div class="roi-label">🌬️ Vento</div><div class="roi-value" id="c-vento">-- km/h</div></div>
+        <div class="roi-item"><div class="roi-label">☁️ Nebulosidade</div><div class="roi-value" id="c-nuvens">--%</div></div>
+        <div class="roi-item"><div class="roi-label">⚡ Fator solar</div><div class="roi-value" id="c-fator" style="color:var(--verde)">--%</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-title">Impacto do clima na geração de energia</div>
+    <div style="position:relative;height:200px"><canvas id="climaGeracaoChart"></canvas></div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-title">Previsão dos próximos 7 dias</div>
+    <div class="forecast-grid-7" id="forecast-7"></div>
+  </div>
+
+  <div class="two-grid">
+    <div class="card">
+      <div class="card-title">Estimativa de geração por hora — hoje</div>
+      <div style="position:relative;height:200px"><canvas id="geracaoHoraChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Melhor horário para geração</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px" id="horarios-list"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="card-title">Mapa de calor — últimos 7 dias (kW por hora)</div>
+    <div id="heatmap-wrap-big"></div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>

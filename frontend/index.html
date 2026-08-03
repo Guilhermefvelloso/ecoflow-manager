@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoFlow Manager — Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+</head>
+<body>
+
+  <!-- Botão sidebar -->
+  <button class="btn-sidebar" onclick="toggleSidebar()" id="btn-sidebar">☰</button>
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="fecharSidebar()"></div>
+  <aside class="sidebar" id="sidebar">
+  <div class="sidebar-logo">
+    <div class="sidebar-logo-icon">☀️</div>
+    <div class="sidebar-logo-txt">EcoFlow</div>
+    <button onclick="fecharSidebar()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text2);padding:4px 6px;border-radius:6px;line-height:1" title="Fechar">✕</button>
+  </div>
+    <a href="index.html"      class="nav-link active"><span class="nav-icon">📊</span> Dashboard</a>
+    <a href="previsao.html"   class="nav-link"><span class="nav-icon">🌤️</span> Clima e Previsão</a>
+    <a href="relatorios.html" class="nav-link"><span class="nav-icon">📈</span> Relatórios</a>
+    <a href="paineis.html"    class="nav-link"><span class="nav-icon">☀️</span> Painéis</a>
+  </aside>
+
+  <header class="header">
+    <div class="logo">
+      <div class="logo-icon">☀️</div>
+      <div>
+        <div class="logo-name">EcoFlow Manager</div>
+        <div class="logo-sub">Monitoramento solar em tempo real</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="clima-widget">
+        <span class="clima-icon" id="clima-icon">🌤️</span>
+        <div class="clima-info">
+          <span class="clima-temp" id="clima-temp">--°C</span>
+          <span class="clima-desc" id="clima-desc">Carregando...</span>
+        </div>
+        <div class="clima-details">
+          <span id="clima-umidade">💧 --%</span>
+          <span id="clima-vento">🌬️ -- km/h</span>
+          <span id="clima-nuvens">☁️ --%</span>
+        </div>
+        <span class="fator-badge fator-alto" id="fator-badge">⚡ --%</span>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" title="Alternar tema">☀️</button>
+      <button class="theme-toggle" id="sim-toggle" title="Simular cenário" onclick="toggleSimMenu()">🧪</button>
+      <div id="sim-menu" style="display:none;position:absolute;top:70px;right:24px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:8px;z-index:100;min-width:200px">
+        <div style="font-size:10px;color:var(--text2);padding:4px 8px;text-transform:uppercase">Simular cenário</div>
+        <button onclick="simular('nublado')"      class="tab" style="width:100%;text-align:left;margin:2px 0;padding:8px">☁️ Dia nublado</button>
+        <button onclick="simular('ceu_limpo')"    class="tab" style="width:100%;text-align:left;margin:2px 0;padding:8px">☀️ Céu limpo</button>
+        <button onclick="simular('falha_painel')" class="tab" style="width:100%;text-align:left;margin:2px 0;padding:8px">⚠️ Falha no painel</button>
+        <button onclick="simular('reset')"        class="tab" style="width:100%;text-align:left;margin:2px 0;padding:8px;color:var(--red)">↺ Resetar</button>
+      </div>
+      <div class="status-pill">
+        <div class="pulse"></div>
+        <span id="status-txt">Conectando...</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="metrics">
+    <div class="metric">
+      <div class="metric-label">⚡ Potência atual</div>
+      <div class="metric-value"><span id="m-pot" data-valor="0">--</span><span class="metric-unit"> W</span></div>
+      <div class="metric-delta up" id="d-pot">Aguardando...</div>
+      <div class="metric-bar"><div class="metric-bar-fill" id="bar-pot" style="width:0%"></div></div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">🌞 Geração hoje</div>
+      <div class="metric-value"><span id="m-gen" data-valor="0">--</span><span class="metric-unit"> kWh</span></div>
+      <div class="metric-delta" id="d-gen">Meta: 14 kWh</div>
+      <div class="metric-bar"><div class="metric-bar-fill" id="bar-gen" style="width:0%"></div></div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">📅 Geração mensal</div>
+      <div class="metric-value"><span id="m-mes" data-valor="0">--</span><span class="metric-unit"> kWh</span></div>
+      <div class="metric-delta up">↑ +12% vs mês ant.</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">💰 Economia</div>
+      <div class="metric-value">R$<span id="m-eco" data-valor="0">--</span></div>
+      <div class="metric-delta">Este mês</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">🌡️ Temp. painel</div>
+      <div class="metric-value"><span id="m-temp" data-valor="0">--</span><span class="metric-unit"> °C</span></div>
+      <div class="metric-delta" id="d-temp">--</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">🌿 CO₂ evitado</div>
+      <div class="metric-value"><span id="m-co2" data-valor="0">--</span><span class="metric-unit"> kg</span></div>
+      <div class="metric-delta">Este mês</div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <div class="card-title">
+        Geração de energia
+        <div class="tabs">
+          <button class="tab active" onclick="setView('hoje',this)">Hoje</button>
+          <button class="tab" onclick="setView('semana',this)">Semana</button>
+          <button class="tab" onclick="setView('mes',this)">Mês</button>
+        </div>
+      </div>
+      <div class="legend">
+        <span><span class="ld" style="background:var(--verde)"></span>Geração real</span>
+        <span><span class="ld" style="background:var(--amber);opacity:.7"></span>Estimado</span>
+      </div>
+      <div style="position:relative;height:210px"><canvas id="genChart"></canvas></div>
+      <div class="clima-bar-row">
+        <span id="clima-bar-pct">Fator solar: --%</span>
+        <div class="clima-bar-track"><div class="clima-bar-fill" id="clima-bar-fill" style="width:0%"></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Eficiência do sistema</div>
+      <div class="gauge-wrap">
+        <canvas id="gaugeChart" width="200" height="175"></canvas>
+        <div class="gauge-center">
+          <div class="gauge-pct" id="eff-pct">--</div>
+          <div class="gauge-lbl">eficiência</div>
+        </div>
+      </div>
+      <div class="vi-row">
+        <div class="vi-cell"><div class="vi-lbl">Tensão</div><div class="vi-val" id="v-val" style="color:var(--verde)">-- V</div></div>
+        <div class="vi-cell"><div class="vi-lbl">Corrente</div><div class="vi-val" id="i-val" style="color:var(--amber)">-- A</div></div>
+      </div>
+      <div class="metric-bar" style="margin-top:12px"><div class="metric-bar-fill" id="bar-eff" style="width:0%"></div></div>
+    </div>
+  </div>
+
+  <div class="bottom-grid">
+    <div class="card">
+      <div class="card-title">Status dos painéis <a href="paineis.html" style="font-size:10px;color:var(--verde);text-decoration:none">Ver detalhes →</a></div>
+      <div class="panel-grid" id="panel-grid"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Alertas automáticos <a href="paineis.html" style="font-size:10px;color:var(--verde);text-decoration:none">Ver histórico →</a></div>
+      <div class="alert-list" id="alert-list">
+        <div class="alert-item"><div class="alert-dot info"></div><div><div class="alert-msg">Carregando alertas...</div><div class="alert-time">--</div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="three-grid">
+    <a href="previsao.html" style="text-decoration:none">
+      <div class="card" style="cursor:pointer;transition:border-color .2s" onmouseover="this.style.borderColor='var(--verde)'" onmouseout="this.style.borderColor=''">
+        <div class="card-title">🌤️ Clima e Previsão</div>
+        <div style="font-size:13px;color:var(--text2);line-height:1.6">Previsão 7 dias, impacto do clima na geração, mapa de calor e estimativa por hora.</div>
+        <div style="margin-top:12px;font-size:11px;color:var(--verde)">Acessar →</div>
+      </div>
+    </a>
+    <a href="relatorios.html" style="text-decoration:none">
+      <div class="card" style="cursor:pointer;transition:border-color .2s" onmouseover="this.style.borderColor='var(--verde)'" onmouseout="this.style.borderColor=''">
+        <div class="card-title">📈 Relatórios e ROI</div>
+        <div style="font-size:13px;color:var(--text2);line-height:1.6">Economia acumulada, calculadora de retorno, geração mensal e impacto ambiental.</div>
+        <div style="margin-top:12px;font-size:11px;color:var(--verde)">Acessar →</div>
+      </div>
+    </a>
+    <a href="paineis.html" style="text-decoration:none">
+      <div class="card" style="cursor:pointer;transition:border-color .2s" onmouseover="this.style.borderColor='var(--verde)'" onmouseout="this.style.borderColor=''">
+        <div class="card-title">☀️ Gestão dos Painéis</div>
+        <div style="font-size:13px;color:var(--text2);line-height:1.6">Status detalhado, histórico de performance, alertas e registro de manutenções.</div>
+        <div style="margin-top:12px;font-size:11px;color:var(--verde)">Acessar →</div>
+      </div>
+    </a>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>

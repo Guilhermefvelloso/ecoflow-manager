@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoFlow Manager — Relatórios</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+
+  <button class="btn-sidebar" onclick="toggleSidebar()" id="btn-sidebar">☰</button>
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="fecharSidebar()"></div>
+ <aside class="sidebar" id="sidebar">
+  <div class="sidebar-logo">
+    <div class="sidebar-logo-icon">☀️</div>
+    <div class="sidebar-logo-txt">EcoFlow</div>
+    <button onclick="fecharSidebar()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text2);padding:4px 6px;border-radius:6px;line-height:1" title="Fechar">✕</button>
+  </div>
+    <a href="index.html"      class="nav-link"><span class="nav-icon">📊</span> Dashboard</a>
+    <a href="previsao.html"   class="nav-link"><span class="nav-icon">🌤️</span> Clima e Previsão</a>
+    <a href="relatorios.html" class="nav-link active"><span class="nav-icon">📈</span> Relatórios</a>
+    <a href="paineis.html"    class="nav-link"><span class="nav-icon">☀️</span> Painéis</a>
+  </aside>
+
+  <header class="header">
+    <div class="logo">
+      <div class="logo-icon">☀️</div>
+      <div>
+        <div class="logo-name">EcoFlow Manager</div>
+        <div class="logo-sub">Relatórios e Retorno do Investimento</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <button onclick="exportarCSV()" style="font-size:11px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);cursor:pointer;font-family:var(--sans)">⬇️ CSV</button>
+      <button onclick="exportarPDF()" style="font-size:11px;padding:7px 14px;border-radius:8px;border:1px solid var(--verde);background:rgba(0,208,132,.12);color:var(--verde);cursor:pointer;font-family:var(--sans)">📄 PDF</button>
+      <button class="theme-toggle" id="theme-toggle">☀️</button>
+    </div>
+  </header>
+
+  <div class="four-grid">
+    <div class="metric">
+      <div class="metric-label">💰 Economia total</div>
+      <div class="metric-value">R$<span id="r-eco-total">--</span></div>
+      <div class="metric-delta up">Desde a instalação</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">⚡ Energia gerada</div>
+      <div class="metric-value"><span id="r-kwh-total">--</span><span class="metric-unit"> kWh</span></div>
+      <div class="metric-delta up">Total acumulado</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">🌿 CO₂ evitado</div>
+      <div class="metric-value"><span id="r-co2">--</span><span class="metric-unit"> kg</span></div>
+      <div class="metric-delta up">Impacto ambiental</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">📅 Tempo operando</div>
+      <div class="metric-value"><span id="r-meses">--</span><span class="metric-unit"> meses</span></div>
+      <div class="metric-delta">Desde instalação</div>
+    </div>
+  </div>
+
+  <div class="two-grid">
+    <div class="card">
+      <div class="card-title">Economia acumulada por mês (R$)</div>
+      <div style="position:relative;height:220px"><canvas id="economiaChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Geração mensal (kWh)</div>
+      <div style="position:relative;height:220px"><canvas id="geracaoMensalChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="two-grid">
+    <div class="card">
+      <div class="card-title">Calculadora de ROI</div>
+      <div class="input-group">
+        <label class="input-label">Investimento na instalação (R$)</label>
+        <input class="input-field" id="inp-investimento" type="number" value="15000" />
+      </div>
+      <div class="input-group">
+        <label class="input-label">Tarifa de energia (R$/kWh)</label>
+        <input class="input-field" id="inp-tarifa" type="number" value="0.95" step="0.01" />
+      </div>
+      <div class="input-group">
+        <label class="input-label">Geração mensal estimada (kWh)</label>
+        <input class="input-field" id="inp-geracao" type="number" value="312" />
+      </div>
+      <button class="btn-primary" onclick="calcularROI()">Calcular</button>
+      <div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:8px" id="roi-resultado"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Projeção de retorno</div>
+      <div style="position:relative;height:280px"><canvas id="roiChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-title">Comparativo — geração real vs estimada por mês</div>
+    <div style="position:relative;height:220px"><canvas id="comparativoChart"></canvas></div>
+  </div>
+
+  <div class="three-grid">
+    <div class="card" style="text-align:center">
+      <div class="card-title" style="justify-content:center">🌿 CO₂ evitado equivale a</div>
+      <div class="stat-big">
+        <div class="stat-big-value" id="env-arvores" style="color:var(--verde)">--</div>
+        <div class="stat-big-label">árvores plantadas</div>
+      </div>
+    </div>
+    <div class="card" style="text-align:center">
+      <div class="card-title" style="justify-content:center">🚗 Emissões evitadas</div>
+      <div class="stat-big">
+        <div class="stat-big-value" id="env-km" style="color:var(--blue)">--</div>
+        <div class="stat-big-label">km de carro não rodados</div>
+      </div>
+    </div>
+    <div class="card" style="text-align:center">
+      <div class="card-title" style="justify-content:center">💡 Energia limpa</div>
+      <div class="stat-big">
+        <div class="stat-big-value" id="env-casas" style="color:var(--amber)">--</div>
+        <div class="stat-big-label">meses de uma casa alimentada</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>
