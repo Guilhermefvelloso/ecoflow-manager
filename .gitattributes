@@ -1,0 +1,2 @@
+# A migration é verificada por checksum sobre os bytes do arquivo.
+backend/migrations/*.sql text eol=lf

@@ -1,118 +1,92 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EcoFlow Manager — Painéis</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Painéis e Dispositivos — EcoFlow Manager</title>
+  <script src="shell.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="premium.css">
+  <link rel="stylesheet" href="operacao.css">
+  <link rel="stylesheet" href="cinematic.css">
+  <script defer src="motion.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 </head>
 <body>
+  <div id="app-shell"></div>
+  <main id="conteudo" class="workspace">
+    <header class="page-heading op-heading">
+      <div><h1>Painéis e dispositivos</h1><p>Telemetria individual e manutenção da instalação.</p></div>
+      <a class="op-action" href="#manutencao">Registrar manutenção <span aria-hidden="true">↗</span></a>
+    </header>
 
-  <button class="btn-sidebar" onclick="toggleSidebar()" id="btn-sidebar">☰</button>
-  <div class="sidebar-overlay" id="sidebar-overlay" onclick="fecharSidebar()"></div>
-  <aside class="sidebar" id="sidebar">
-  <div class="sidebar-logo">
-    <div class="sidebar-logo-icon">☀️</div>
-    <div class="sidebar-logo-txt">EcoFlow</div>
-    <button onclick="fecharSidebar()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text2);padding:4px 6px;border-radius:6px;line-height:1" title="Fechar">✕</button>
-  </div>
-    <a href="index.html"      class="nav-link"><span class="nav-icon">📊</span> Dashboard</a>
-    <a href="previsao.html"   class="nav-link"><span class="nav-icon">🌤️</span> Clima e Previsão</a>
-    <a href="relatorios.html" class="nav-link"><span class="nav-icon">📈</span> Relatórios</a>
-    <a href="paineis.html"    class="nav-link active"><span class="nav-icon">☀️</span> Painéis</a>
-  </aside>
-
-  <header class="header">
-    <div class="logo">
-      <div class="logo-icon">☀️</div>
-      <div>
-        <div class="logo-name">EcoFlow Manager</div>
-        <div class="logo-sub">Gestão e monitoramento dos painéis solares</div>
-      </div>
-    </div>
-    <div class="header-right">
-      <button class="theme-toggle" id="theme-toggle">☀️</button>
-      <div class="status-pill">
-        <div class="pulse"></div>
-        <span id="status-txt">Carregando...</span>
-      </div>
-    </div>
-  </header>
-
-  <div class="four-grid">
-    <div class="metric">
-      <div class="metric-label">✅ Painéis OK</div>
-      <div class="metric-value"><span id="p-ok" style="color:var(--verde)">--</span><span class="metric-unit"> / 6</span></div>
-      <div class="metric-delta up">Funcionando normalmente</div>
-    </div>
-    <div class="metric">
-      <div class="metric-label">⚠️ Em alerta</div>
-      <div class="metric-value"><span id="p-alerta" style="color:var(--amber)">--</span><span class="metric-unit"> / 6</span></div>
-      <div class="metric-delta warn">Verificação necessária</div>
-    </div>
-    <div class="metric">
-      <div class="metric-label">⚡ Potência total</div>
-      <div class="metric-value"><span id="p-potencia">--</span><span class="metric-unit"> W</span></div>
-      <div class="metric-delta">Sistema completo</div>
-    </div>
-    <div class="metric">
-      <div class="metric-label">📊 Eficiência média</div>
-      <div class="metric-value"><span id="p-eficiencia">--</span><span class="metric-unit"> %</span></div>
-      <div class="metric-bar"><div class="metric-bar-fill" id="bar-eficiencia" style="width:0%"></div></div>
-    </div>
-  </div>
-
-  <div class="two-grid">
-    <div class="card">
-      <div class="card-title">Comparativo de potência por painel (W)</div>
-      <div style="position:relative;height:220px"><canvas id="painelBarChart"></canvas></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Distribuição de eficiência</div>
-      <div style="position:relative;height:220px;display:flex;align-items:center;justify-content:center">
-        <canvas id="painelPieChart" width="220" height="220"></canvas>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:14px">
-    <div class="card-title">Status detalhado — todos os painéis</div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px" id="paineis-detalhe"></div>
-  </div>
-
-  <div class="two-grid">
-    <div class="card">
-      <div class="card-title">Histórico completo de alertas</div>
-      <div class="hist-list" id="hist-alertas" style="max-height:320px"></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Registro de manutenções</div>
-      <div class="manut-list" id="manut-list"></div>
-      <div style="margin-top:16px">
-        <div class="input-group">
-          <label class="input-label">Adicionar registro de manutenção</label>
-          <input class="input-field" id="manut-desc" type="text" placeholder="Ex: Limpeza dos painéis P1 e P2" style="margin-bottom:8px"/>
-          <select class="input-field" id="manut-painel" style="margin-bottom:8px">
-            <option value="Todos">Todos os painéis</option>
-            <option value="P1">P1</option>
-            <option value="P2">P2</option>
-            <option value="P3">P3</option>
-            <option value="P4">P4</option>
-            <option value="P5">P5</option>
-            <option value="P6">P6</option>
-          </select>
-          <button class="btn-primary" onclick="adicionarManutencao()">Registrar</button>
+    <div class="op-bento" id="device-bento" aria-busy="true">
+      <section class="op-card op-span-5">
+        <h2>Dispositivos cadastrados</h2><div class="op-registry" id="op-registry"><p class="op-caption">Consultando cadastro…</p></div>
+      </section>
+      <section class="op-card op-span-7">
+        <div class="op-card-head op-wrap"><h2>Histórico por dispositivo</h2>
+          <label class="op-filter">Dispositivo <select class="input-field" id="historico-dispositivo"><option value="">Selecione um dispositivo</option></select></label></div>
+        <p class="op-caption">Últimos sete dias · até 100 leituras mais recentes, por horário de medição, no fuso da instalação.</p>
+        <p id="device-summary" class="device-summary"></p>
+        <div class="op-chart"><canvas id="performanceChart" aria-label="Amostras de potência em watts do dispositivo selecionado" role="img"></canvas><p id="performance-empty" class="op-chart-state">Selecione um dispositivo para consultar as leituras.</p></div>
+        <details class="op-details"><summary>Valores do histórico</summary>
+          <div class="op-table-scroll"><table><thead><tr><th>Data e hora</th><th>Potência (W)</th><th>Origem</th></tr></thead><tbody id="historico-valores"></tbody></table></div>
+        </details>
+      </section>
+<details class="array-details"><summary>Monitoramento dos painéis</summary><div class="op-bento">
+      <section class="op-card op-array op-span-7" aria-labelledby="power-title">
+        <div class="pv-array" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="op-hero-body">
+          <h2 id="power-title" class="op-label">Potência dos painéis</h2>
+          <p class="op-big"><span id="p-potencia">—</span><small>W</small></p>
+          <p class="op-hero-note">Soma das leituras individuais</p>
         </div>
-      </div>
+        <div class="op-foot"><span id="status-txt" role="status">Consultando telemetria…</span><span id="data-source">Aguardando dados da instalação.</span></div>
+      </section>
+      <section class="op-card op-span-5 op-health" aria-labelledby="health-title">
+        <h2 id="health-title">Condição dos painéis</h2>
+        <dl class="op-counts">
+          <div><dt><i class="op-dot good"></i>Normal</dt><dd><span id="p-ok">—</span><small id="p-total-ok"></small></dd></div>
+          <div><dt><i class="op-dot warning"></i>Alerta ou falha</dt><dd><span id="p-alerta">—</span><small id="p-total-alerta"></small></dd></div>
+        </dl>
+        <div class="op-progress-title">Utilização nominal média <strong><span id="p-eficiencia">—</span> %</strong></div>
+        <div class="op-track" aria-hidden="true"><i id="bar-eficiencia"></i></div>
+      </section>
+      <section class="op-card op-span-8">
+        <div class="op-card-head"><h2>Potência por painel</h2><span class="op-unit">W</span></div>
+        <div class="op-chart"><canvas id="painelBarChart" aria-label="Comparativo de potência por painel, em watts" role="img"></canvas><p id="paineis-empty" class="op-chart-state">Aguardando medições individuais.</p></div>
+        <a class="op-link" href="#detalhes-paineis">Consultar valores por painel <span aria-hidden="true">↓</span></a>
+      </section>
+      <section class="op-card op-span-4">
+        <h2>Distribuição de estados</h2>
+        <div class="op-chart op-ring"><canvas id="painelPieChart" aria-label="Distribuição de estados dos painéis" role="img"></canvas><p id="estados-empty" class="op-chart-state">Aguardando telemetria.</p></div>
+        <p class="op-caption" id="estados-resumo"></p>
+      </section>
+      <section id="detalhes-paineis" class="op-card op-span-7">
+        <h2>Telemetria individual</h2><div class="op-device-grid" id="paineis-detalhe"></div>
+      </section>
+</div></details>
+      <section class="op-card op-span-5">
+        <h2>Histórico de alertas</h2><div class="hist-list op-list" id="hist-alertas"></div>
+      </section>
+      <section class="op-card op-span-7" id="manutencao">
+        <h2>Manutenção</h2>
+        <form class="op-form" onsubmit="event.preventDefault(); adicionarManutencao()">
+          <label class="op-full" for="manut-desc">Serviço realizado
+            <input class="input-field" id="manut-desc" type="text" maxlength="500" required placeholder="Descreva a manutenção"></label>
+          <label for="manut-data">Data do serviço<input class="input-field" id="manut-data" type="date" required></label>
+          <label for="manut-painel">Local do serviço<select class="input-field" id="manut-painel"><option value="">Instalação inteira</option></select></label>
+          <p id="manut-dispositivos-status" class="op-caption op-full"></p>
+          <button id="manut-cancel" type="button" class="op-link" hidden>Cancelar edição</button><button id="manut-submit" type="submit" class="op-action op-full">Registrar manutenção</button>
+        </form>
+        <h3>Registros de manutenção</h3><div class="manut-list op-list" id="manut-list"></div>
+        <p id="manut-status" class="op-caption" role="status">Consultando registros…</p>
+        <p id="manut-legado-status" class="op-caption"></p><div id="manut-rascunhos" class="manut-list"></div>
+      </section>
     </div>
-  </div>
-
-  <div class="card" style="margin-top:0">
-    <div class="card-title">Histórico de performance semanal por painel</div>
-    <div style="position:relative;height:220px"><canvas id="performanceChart"></canvas></div>
-  </div>
-
+  </main>
+  <script src="api-client.js"></script>
   <script src="app.js"></script>
   <script src="suporte.js"></script>
 </body>

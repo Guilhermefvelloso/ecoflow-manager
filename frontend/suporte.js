@@ -104,213 +104,82 @@ const fluxo = {
   }
 };
 
-// ── Estado do chat ────────────────────────────────────
-let chatAberto    = false;
-let resumoProblema = "";
-let historico     = [];
-
-// ── Inicializa o chatbot ──────────────────────────────
+// O histórico permanece no diálogo enquanto a pessoa navega pelas opções.
 function initChatbot() {
-  // Cria o HTML do chat se não existir
   if (document.getElementById("chat-widget")) return;
-
-  document.body.insertAdjacentHTML("beforeend", `
-    <!-- Botão flutuante -->
-    <button id="chat-btn" onclick="toggleChat()" title="Suporte EcoTech">
-      <span id="chat-btn-icon">💬</span>
-      <span id="chat-notif" class="chat-notif">1</span>
-    </button>
-
-    <!-- Widget do chat -->
-    <div id="chat-widget" class="chat-widget">
-      <!-- Header -->
-      <div class="chat-header">
-        <div class="chat-avatar">🤖</div>
-        <div class="chat-header-info">
-          <div class="chat-header-name">Eva — EcoTech Suporte</div>
-          <div class="chat-header-status"><span class="chat-online-dot"></span> Online agora</div>
-        </div>
-        <button onclick="toggleChat()" class="chat-close-btn">✕</button>
-      </div>
-
-      <!-- Mensagens -->
-      <div id="chat-msgs" class="chat-msgs"></div>
-
-      <!-- Rodapé -->
-      <div class="chat-footer">
-        <span style="font-size:10px;color:var(--text2)">Powered by EcoTech Solutions</span>
-      </div>
-    </div>
-  `);
-
-  // Mostra notificação após 3 segundos
-  setTimeout(() => {
-    const notif = document.getElementById("chat-notif");
-    if (notif) notif.style.display = "flex";
-  }, 3000);
-}
-
-// ── Abre/fecha o chat ─────────────────────────────────
-function toggleChat() {
-  chatAberto = !chatAberto;
-  const widget = document.getElementById("chat-widget");
-  const notif  = document.getElementById("chat-notif");
-  const icon   = document.getElementById("chat-btn-icon");
-
-  widget.classList.toggle("aberto", chatAberto);
-  icon.textContent = chatAberto ? "✕" : "💬";
-  if (notif) notif.style.display = "none";
-
-  // Inicia o fluxo se for a primeira vez
-  if (chatAberto && historico.length === 0) {
-    setTimeout(() => iniciarFluxo("inicio"), 400);
+  const icon = '<svg class="icon" aria-hidden="true"><use href="icons.svg#eva"/></svg>';
+  document.body.insertAdjacentHTML("beforeend",
+    '<button type="button" id="chat-btn" class="eva-launch" aria-haspopup="dialog" aria-controls="chat-widget" aria-label="Falar com Eva">' + icon + '<span>Eva</span></button>' +
+    '<dialog id="chat-widget" class="eva-dialog" aria-labelledby="eva-name"><header class="eva-head">' +
+    '<span class="eva-avatar">' + icon + '</span><div><h2 id="eva-name">Eva</h2><p>Triagem de suporte · EcoTech</p></div>' +
+    '<button type="button" class="ef-iconbtn" id="eva-close" aria-label="Fechar conversa"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"/></svg></button></header>' +
+    '<div class="eva-messages" id="chat-msgs" role="log" aria-label="Conversa com Eva" aria-live="polite"></div>' +
+    '<footer class="eva-footer"><button type="button" id="eva-reset">Recomeçar conversa</button></footer></dialog>');
+  const dialog = document.getElementById("chat-widget");
+  const messages = document.getElementById("chat-msgs");
+  const reset = document.getElementById("eva-reset");
+  const launch = document.getElementById("chat-btn");
+  const tools = document.querySelector(".ef-tools");
+  if (tools) tools.insertBefore(launch, tools.lastElementChild);
+  let trigger = launch;
+  function message(texto, tipo) {
+    const bubble = document.createElement("p");
+    bubble.className = "eva-bubble " + tipo;
+    texto.split(/(\*\*[^*]+\*\*)/g).forEach(parte => {
+      if (parte.startsWith("**") && parte.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = parte.slice(2,-2);
+        bubble.appendChild(strong);
+      } else bubble.append(document.createTextNode(parte));
+    });
+    messages.appendChild(bubble);
   }
-}
-
-// ── Inicia um nó do fluxo ────────────────────────────
-function iniciarFluxo(noId, resumo) {
-  if (resumo) resumoProblema = resumo;
-
-  const no = fluxo[noId];
-  if (!no) return;
-
-  if (noId === "fim") {
-    mostrarFim();
-    return;
+  function step(id, resumo) {
+    const options = document.createElement("div");
+    options.className = "eva-options";
+    if (id === "fim") {
+      message("Resumo para o atendimento\n" + resumo, "eva-bot");
+      message("Destino: equipe EcoTech Solutions no WhatsApp (+" + WHATSAPP_NUMERO + "). Revise o resumo antes de continuar.", "eva-bot");
+      const link = document.createElement("a");
+      link.href = "https://wa.me/" + WHATSAPP_NUMERO + "?text=" + encodeURIComponent("Olá EcoTech Solutions! Preciso de suporte pelo EcoFlow Manager.\n\nProblema: " + resumo);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Continuar no WhatsApp ↗";
+      options.appendChild(link);
+    } else {
+      const node = fluxo[id];
+      message(node.msg, "eva-bot");
+      node.opcoes.forEach(opcao => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = opcao.texto;
+        btn.onclick = () => {
+          options.remove();
+          message(opcao.texto,"eva-user");
+          step(opcao.proximo, opcao.resumo);
+          messages.lastElementChild.firstElementChild?.focus({preventScroll:true});
+        };
+        options.appendChild(btn);
+      });
+    }
+    messages.appendChild(options);
+    messages.scrollTop = messages.scrollHeight;
   }
-
-  // Mostra mensagem da Eva com delay de digitação
-  mostrarDigitando();
-  setTimeout(() => {
-    removerDigitando();
-    adicionarMsgBot(no.msg);
-    setTimeout(() => mostrarOpcoes(no.opcoes), 300);
-  }, 800);
+  window.abrirEva = function(origem) {
+    if (dialog.open) return;
+    trigger = origem || launch;
+    dialog.showModal();
+    if (!messages.children.length) step("inicio");
+    document.getElementById("eva-close").focus();
+  };
+  launch.onclick = () => window.abrirEva(launch);
+  document.getElementById("eva-close").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => trigger.focus());
+  reset.onclick = () => {
+    if (!window.confirm("Recomeçar a conversa com Eva e limpar este histórico?")) return;
+    messages.replaceChildren();
+    step("inicio");
+    messages.lastElementChild.firstElementChild?.focus();
+  };
 }
-
-// ── Mostra opções clicáveis ───────────────────────────
-function mostrarOpcoes(opcoes) {
-  const msgs = document.getElementById("chat-msgs");
-  const div  = document.createElement("div");
-  div.className  = "chat-opcoes";
-  div.id         = "chat-opcoes-atual";
-  div.innerHTML  = opcoes.map((o, i) =>
-    `<button class="chat-opcao" onclick="escolherOpcao(${i})" data-idx="${i}">${o.texto}</button>`
-  ).join("");
-  msgs.appendChild(div);
-  msgs.scrollTop = msgs.scrollHeight;
-
-  // Salva as opções atuais para referência
-  div.dataset.opcoes = JSON.stringify(opcoes);
-}
-
-// ── Usuário escolhe uma opção ─────────────────────────
-function escolherOpcao(idx) {
-  const div    = document.getElementById("chat-opcoes-atual");
-  if (!div) return;
-  const opcoes = JSON.parse(div.dataset.opcoes);
-  const opcao  = opcoes[idx];
-  if (!opcao) return;
-
-  // Desabilita todos os botões
-  div.querySelectorAll(".chat-opcao").forEach(b => {
-    b.disabled = true;
-    b.style.opacity = "0.5";
-  });
-  div.querySelector(`[data-idx="${idx}"]`).style.opacity = "1";
-  div.querySelector(`[data-idx="${idx}"]`).style.borderColor = "var(--verde)";
-  div.querySelector(`[data-idx="${idx}"]`).style.color = "var(--verde)";
-  div.id = ""; // Remove id para não ser referenciado de novo
-
-  // Mostra mensagem do usuário
-  adicionarMsgUsuario(opcao.texto);
-
-  // Vai para o próximo nó
-  setTimeout(() => iniciarFluxo(opcao.proximo, opcao.resumo), 500);
-}
-
-// ── Tela final — redireciona pro WhatsApp ────────────
-function mostrarFim() {
-  mostrarDigitando();
-  setTimeout(() => {
-    removerDigitando();
-    adicionarMsgBot(`Perfeito! Entendi o seu problema:\n\n**"${resumoProblema}"**\n\nVou te conectar com um dos nossos especialistas agora. 👨‍🔧`);
-    setTimeout(() => {
-      adicionarMsgBot("Clique no botão abaixo para continuar pelo WhatsApp com o resumo já preenchido:");
-      setTimeout(() => mostrarBotaoWhatsApp(), 400);
-    }, 600);
-  }, 1000);
-}
-
-function mostrarBotaoWhatsApp() {
-  const msgs = document.getElementById("chat-msgs");
-  const msg  = encodeURIComponent(
-    `Olá EcoTech Solutions! 👋\n\nVim pelo sistema EcoFlow Manager e preciso de suporte:\n\n*Problema:* ${resumoProblema}\n\nPoderia me ajudar?`
-  );
-  const url  = `https://wa.me/${WHATSAPP_NUMERO}?text=${msg}`;
-
-  const div  = document.createElement("div");
-  div.className = "chat-msg-bot";
-  div.innerHTML = `
-    <div class="chat-avatar-sm">🤖</div>
-    <div>
-      <a href="${url}" target="_blank" class="chat-wa-btn">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
-        Falar com especialista no WhatsApp
-      </a>
-      <button onclick="reiniciarChat()" class="chat-reiniciar-btn">↺ Recomeçar</button>
-    </div>`;
-  msgs.appendChild(div);
-  msgs.scrollTop = msgs.scrollHeight;
-}
-
-// ── Reinicia o chat ───────────────────────────────────
-function reiniciarChat() {
-  historico      = [];
-  resumoProblema = "";
-  document.getElementById("chat-msgs").innerHTML = "";
-  setTimeout(() => iniciarFluxo("inicio"), 300);
-}
-
-// ── Helpers de mensagem ───────────────────────────────
-function adicionarMsgBot(texto) {
-  const msgs = document.getElementById("chat-msgs");
-  const div  = document.createElement("div");
-  div.className = "chat-msg-bot";
-  div.innerHTML = `
-    <div class="chat-avatar-sm">🤖</div>
-    <div class="chat-bubble-bot">${texto.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>")}</div>`;
-  msgs.appendChild(div);
-  msgs.scrollTop = msgs.scrollHeight;
-  historico.push({ tipo:"bot", texto });
-}
-
-function adicionarMsgUsuario(texto) {
-  const msgs = document.getElementById("chat-msgs");
-  const div  = document.createElement("div");
-  div.className = "chat-msg-user";
-  div.innerHTML = `<div class="chat-bubble-user">${texto}</div>`;
-  msgs.appendChild(div);
-  msgs.scrollTop = msgs.scrollHeight;
-  historico.push({ tipo:"user", texto });
-}
-
-function mostrarDigitando() {
-  const msgs = document.getElementById("chat-msgs");
-  const div  = document.createElement("div");
-  div.className = "chat-msg-bot";
-  div.id        = "chat-digitando";
-  div.innerHTML = `
-    <div class="chat-avatar-sm">🤖</div>
-    <div class="chat-digitando"><span></span><span></span><span></span></div>`;
-  msgs.appendChild(div);
-  msgs.scrollTop = msgs.scrollHeight;
-}
-
-function removerDigitando() {
-  const el = document.getElementById("chat-digitando");
-  if (el) el.remove();
-}
-
-// ── Inicia quando a página carrega ───────────────────
 document.addEventListener("DOMContentLoaded", initChatbot);

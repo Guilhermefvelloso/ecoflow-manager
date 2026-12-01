@@ -1,95 +1,79 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EcoFlow Manager — Clima e Previsão</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clima e Previsão — EcoFlow Manager</title>
+  <script src="shell.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="premium.css">
+  <link rel="stylesheet" href="operacao.css">
+  <link rel="stylesheet" href="cinematic.css">
+  <script defer src="motion.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 </head>
 <body>
-
-  <button class="btn-sidebar" onclick="toggleSidebar()" id="btn-sidebar">☰</button>
-  <div class="sidebar-overlay" id="sidebar-overlay" onclick="fecharSidebar()"></div>
-  <aside class="sidebar" id="sidebar">
-  <div class="sidebar-logo">
-    <div class="sidebar-logo-icon">☀️</div>
-    <div class="sidebar-logo-txt">EcoFlow</div>
-    <button onclick="fecharSidebar()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text2);padding:4px 6px;border-radius:6px;line-height:1" title="Fechar">✕</button>
-  </div>
-    <a href="index.html"      class="nav-link"><span class="nav-icon">📊</span> Dashboard</a>
-    <a href="previsao.html"   class="nav-link active"><span class="nav-icon">🌤️</span> Clima e Previsão</a>
-    <a href="relatorios.html" class="nav-link"><span class="nav-icon">📈</span> Relatórios</a>
-    <a href="paineis.html"    class="nav-link"><span class="nav-icon">☀️</span> Painéis</a>
-  </aside>
-
-  <header class="header">
-    <div class="logo">
-      <div class="logo-icon">☀️</div>
-      <div>
-        <div class="logo-name">EcoFlow Manager</div>
-        <div class="logo-sub">Clima e Previsão — Paracambi, RJ</div>
+  <div id="app-shell"></div>
+  <main id="conteudo" class="workspace">
+    <header class="page-heading op-heading">
+      <div><h1>Clima e previsão</h1><p id="header-cidade">Condições meteorológicas da instalação e estimativas de geração.</p></div>
+      <div class="op-search" role="search" aria-label="Previsão por cidade">
+        <input class="input-field" id="input-cidade" type="search" autocomplete="off" aria-label="Cidade para consultar" placeholder="Buscar cidade…">
+        <button type="button" class="op-search-btn" aria-label="Buscar cidade" onclick="buscarCidade()"><span class="op-lens" aria-hidden="true"></span></button>
       </div>
+    </header>
+    <div class="op-bento" id="weather-bento" aria-busy="true">
+      <section class="op-card op-sky op-span-7">
+        <div class="op-atmosphere" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="op-hero-body">
+          <p class="op-label">Condições atuais</p><h2 id="clima-cidade-nome">Local da instalação</h2>
+          <div class="op-sky-temp"><span id="clima-temp-big">—</span><span id="clima-icon-big" aria-hidden="true"></span></div>
+          <p id="clima-desc-big">Consultando meteorologia…</p>
+        </div>
+        <div class="op-foot"><span id="clima-origem">Meteorologia · Open-Meteo</span><a class="op-link" href="https://open-meteo.com/">Dados por Open-Meteo</a><span id="ultima-atualizacao" role="status">Consultando…</span><button type="button" class="op-link" id="weather-retry" hidden>Tentar novamente</button></div>
+      </section>
+      <section class="op-card op-span-5 op-atmo-stats">
+        <h2>Atmosfera e luz solar</h2>
+        <dl class="op-weather-readings">
+          <div><dt>Umidade relativa</dt><dd id="c-umidade">—</dd></div>
+          <div><dt>Vento</dt><dd id="c-vento">—</dd></div>
+          <div><dt>Nebulosidade</dt><dd id="c-nuvens">—</dd></div>
+          <div><dt>Índice UV</dt><dd id="c-uv">—</dd></div>
+          <div><dt>Índice de céu por nebulosidade</dt><dd id="c-fator">—</dd></div>
+        </dl>
+        <button class="op-link" type="button" id="cidade-instalacao" hidden>Voltar à instalação <span aria-hidden="true">↗</span></button>
+      </section>
+      <section class="op-card op-span-7">
+        <div class="op-card-head"><h2>Perfil horário de potência</h2><span class="op-unit">Estimativa</span></div>
+        <p class="op-caption">Potência média estimada em cada intervalo de uma hora.</p>
+        <div class="op-chart"><canvas id="geracaoHoraChart" role="img" aria-label="Curva teórica de potência em quilowatts por hora do dia"></canvas><p id="hora-vazia" class="op-chart-state">Aguardando dados do clima.</p></div>
+        <details class="op-details"><summary>Consultar valores por hora</summary><div class="op-table-scroll"><table><thead><tr><th>Hora</th><th>Potência média (kW)</th><th>Energia no intervalo (kWh)</th><th>Natureza</th></tr></thead><tbody id="horas-valores"></tbody></table></div></details>
+      </section>
+      <section class="op-card op-span-5">
+        <h2>Melhores horários estimados</h2><p class="op-caption">Três intervalos de maior potência média prevista.</p>
+        <div id="horarios-list" class="op-windows"></div>
+      </section>
+      <section class="op-card op-span-12">
+        <div class="op-card-head"><h2>Previsão de sete dias</h2><span class="op-unit">°C</span></div>
+        <div class="op-forecast" id="forecast-7"><p class="op-caption">Aguardando previsão meteorológica.</p></div>
+      </section>
+      <section class="op-card op-span-12">
+        <div class="op-card-head"><h2>Geração prevista e cobertura de nuvens</h2><span class="op-unit">Por dia</span></div>
+        <p class="op-caption" id="solar-weather-method">Energia calculada com irradiância horária e potência da instalação.</p>
+        <div class="op-chart"><canvas id="climaGeracaoChart" role="img" aria-label="Energia estimada por dia em kWh"></canvas><p id="impacto-vazio" class="op-chart-state">Aguardando previsão.</p></div>
+        <h3 id="cloud-title">Nebulosidade prevista</h3>
+        <ul id="cloud-days" class="cloud-days" aria-labelledby="cloud-title"></ul>
+        <details class="op-details"><summary>Consultar valores diários</summary><div class="op-table-scroll"><table><thead><tr><th>Dia</th><th>Energia (kWh)</th><th>Nuvens (%)</th></tr></thead><tbody id="impacto-valores"></tbody></table></div></details>
+        <details class="op-details forecast-compare"><summary>Comparar dois dias</summary><div><label>Referência<select id="weather-from"></select></label><label>Comparar com<select id="weather-to"></select></label></div><p id="weather-difference" role="status"></p></details>
+      </section>
+      <details class="array-details"><summary>Mapa de calor da instalação</summary>
+        <p class="op-caption">Últimos sete dias · potência em kW por hora.</p>
+        <p id="mapa-origem" class="op-caption"></p><div id="heatmap-wrap-big" class="op-heat">Aguardando histórico da instalação.</div>
+      </details>
     </div>
-    <div class="header-right">
-      <div style="display:flex;gap:6px;align-items:center">
-        <input id="input-cidade" type="text" placeholder="Buscar cidade..." class="input-field" style="width:160px;padding:7px 12px;font-size:12px" onkeydown="if(event.key==='Enter') buscarCidade()">
-        <button onclick="buscarCidade()" class="theme-toggle" style="width:auto;padding:0 14px">🔍</button>
-      </div>
-      <button class="theme-toggle" id="theme-toggle">☀️</button>
-      <div class="status-pill">
-        <div class="pulse"></div>
-        <span id="ultima-atualizacao">Carregando...</span>
-      </div>
-    </div>
-  </header>
-
-  <div class="two-grid">
-    <div class="card" style="display:flex;align-items:center;gap:24px">
-      <div style="font-size:72px;line-height:1" id="clima-icon-big">🌤️</div>
-      <div>
-        <div style="font-family:var(--mono);font-size:52px;font-weight:700;color:var(--text);line-height:1" id="clima-temp-big">--°C</div>
-        <div style="font-size:16px;color:var(--text2);margin-top:6px" id="clima-desc-big">Carregando...</div>
-        <div style="font-size:12px;color:var(--text3);margin-top:4px">Paracambi, RJ — Brasil</div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-title">Condições atuais</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div class="roi-item"><div class="roi-label">💧 Umidade</div><div class="roi-value" id="c-umidade">--%</div></div>
-        <div class="roi-item"><div class="roi-label">🌬️ Vento</div><div class="roi-value" id="c-vento">-- km/h</div></div>
-        <div class="roi-item"><div class="roi-label">☁️ Nebulosidade</div><div class="roi-value" id="c-nuvens">--%</div></div>
-        <div class="roi-item"><div class="roi-label">⚡ Fator solar</div><div class="roi-value" id="c-fator" style="color:var(--verde)">--%</div></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:14px">
-    <div class="card-title">Impacto do clima na geração de energia</div>
-    <div style="position:relative;height:200px"><canvas id="climaGeracaoChart"></canvas></div>
-  </div>
-
-  <div class="card" style="margin-bottom:14px">
-    <div class="card-title">Previsão dos próximos 7 dias</div>
-    <div class="forecast-grid-7" id="forecast-7"></div>
-  </div>
-
-  <div class="two-grid">
-    <div class="card">
-      <div class="card-title">Estimativa de geração por hora — hoje</div>
-      <div style="position:relative;height:200px"><canvas id="geracaoHoraChart"></canvas></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Melhor horário para geração</div>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px" id="horarios-list"></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <div class="card-title">Mapa de calor — últimos 7 dias (kW por hora)</div>
-    <div id="heatmap-wrap-big"></div>
-  </div>
-
+  </main>
+  <script src="api-client.js"></script>
+  <script src="solar-view.js"></script>
   <script src="app.js"></script>
   <script src="suporte.js"></script>
 </body>

@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ecoflow}
+      POSTGRES_DB: ${POSTGRES_DB:-ecoflow_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env local da raiz}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ecoflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  # Opcional: primeiro execute as migrations pelo host, conforme docs/local-development.md.
+  api:
+    profiles: ["app"]
+    build:
+      context: ./backend
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      # As credenciais do Compose devem usar caracteres seguros em URL (exemplo: senha hexadecimal).
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-ecoflow}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env local da raiz}@postgres:5432/${POSTGRES_DB:-ecoflow_dev}"
+      DATABASE_SSL: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-3001}:3001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  ecoflow_postgres_data:

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configurações · EcoFlow Manager</title>
+  <script src="shell.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="premium.css">
+  <link rel="stylesheet" href="analise.css">
+
+  <link rel="stylesheet" href="cinematic.css">
+  <script defer src="motion.js"></script>
+</head>
+<body>
+  <div id="app-shell"></div>
+  <main id="conteudo" class="workspace">
+    <header class="report-heading"><div><h1>Configurações</h1><p>Preferências de exibição salvas neste navegador.</p></div></header>
+
+    <form id="interface-settings" class="report-panel settings-page">
+      <h2>Preferências da interface</h2>
+      <label for="appearance"><span>Aparência<small>O modo automático acompanha o tema do sistema.</small></span>
+        <select id="appearance" name="appearance"><option value="">Seguir o sistema</option><option value="dark">Escuro</option><option value="light">Claro</option></select></label>
+      <label for="navigation"><span>Menu no desktop<small>Em telas menores, use o botão de navegação.</small></span>
+        <select id="navigation" name="navigation"><option value="">Adaptar à tela</option><option value="open">Expandido</option><option value="closed">Recolhido</option></select></label>
+      <label for="sound"><span>Som dos alertas<small>Aviso sonoro para novos alertas na Visão Geral.</small></span>
+        <input type="checkbox" name="sound" id="sound"></label>
+      <p role="status" id="preference-feedback"></p>
+    </form>
+  </main>
+  <script src="api-client.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>

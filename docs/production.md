@@ -1,0 +1,111 @@
+# Publicação do EcoFlow Manager 4.0
+
+O GitHub fornece o código da branch `melhorias-v4`. A Vercel serve arquivos estáticos, o Render hospeda uma instância Node com Express e Socket.IO na Virgínia, e o Neon guarda os dados no PostgreSQL 17 em AWS US East 1. O ambiente Docker continua com seu volume, comandos e credenciais próprios. [Desenvolvimento local](local-development.md)
+
+Antes de enviar a versão ao GitHub, revise `git status --short --branch`. O checkout usado pelos provedores precisa incluir as duas migrations, as sete telas, os assets do redesign, os scripts e os dois manifestos de publicação. `git ls-files -ci --exclude-standard` deve retornar vazio. Os arquivos `.env.example` contêm os modelos públicos. As credenciais reais ficam no gerenciador de segredos ou na sessão indicada abaixo.
+
+## 1. Escolher o destino no Neon
+
+No projeto existente, abra **Connect** e confira branch **do Neon**, região, versão, banco e role. A branch do banco tem um endpoint próprio, independente da branch Git. Registre separadamente o hostname direto e o nome do banco para a confirmação. Se o destino já contém dados, confira o ponto de restauração ou backup disponível antes de aplicar DDL.
+
+| Uso | Credencial e endpoint |
+| --- | --- |
+| Migration manual | Role proprietária do schema, endpoint direto. A URL fica apenas na sessão do operador. |
+| API no Render | Role de aplicação com os privilégios abaixo. Selecione **Connection pooling** para obter o hostname com `-pooler`. A URL direta também funciona com o pool pequeno do processo. |
+
+Mantenha usuário e senha com o percent-encoding fornecido pelo Neon. Para o **driver JavaScript deste projeto**, preserve o trecho anterior a `?` e use apenas `?sslmode=verify-full` no final das duas URLs. O host deve ser o endpoint da Virgínia, com eventual segmento `c-N`, e a porta é 5432. O nome do banco aceita letras ASCII, dígitos, hífen e sublinhado.
+
+O `pg` 8.23.1 aceita `enableChannelBinding: true` e prefere SCRAM-SHA-256-PLUS quando o servidor oferece o mecanismo. Essa API não impõe a semântica de `channel_binding=require` do libpq. Por isso o EcoFlow recusa uma URL que ainda declare esse requisito. Na conexão Neon, tanto `sslmode=verify-full` como `sslmode=require` resultam em validação da cadeia e do hostname. O código passa os campos ao driver separadamente para que parâmetros da URL não substituam a CA ou a política TLS. A cadeia pública normalmente usa as raízes confiáveis do Node. `DATABASE_CA` admite uma CA PEM confiável específica quando necessária. [TLS no node-postgres](https://node-postgres.com/features/ssl) · [Conexões seguras no Neon](https://neon.com/docs/connect/connect-securely)
+
+## 2. Aplicar migrations somente na janela autorizada
+
+Em um checkout revisado da branch e **em uma nova sessão PowerShell**, prepare as dependências do lockfile em `backend` com `npm.cmd ci --omit=dev` se estiverem ausentes. O exemplo abaixo é para a execução futura. Digite o host e o banco conferidos no console do Neon de forma independente da URL. O comando lê a URL com entrada oculta.
+
+```powershell
+cd backend
+$env:NODE_ENV = 'production'
+$direto = Read-Host 'Hostname DIRETO do endpoint autorizado'
+$banco = Read-Host 'Nome do banco autorizado'
+$segredo = Read-Host 'URL direta do proprietário, adaptada para pg' -AsSecureString
+try {
+    $env:MIGRATION_DATABASE_URL = [System.Net.NetworkCredential]::new('', $segredo).Password
+    npm.cmd run db:migrate:production -- --confirm "$direto/$banco"
+    if ($LASTEXITCODE -ne 0) { throw 'Migration não confirmada. Interrompa a publicação.' }
+} finally {
+    Remove-Item Env:MIGRATION_DATABASE_URL -ErrorAction SilentlyContinue
+    $segredo.Dispose()
+    Remove-Item Env:NODE_ENV -ErrorAction SilentlyContinue
+}
+```
+
+A CLI verifica o destino antes de abrir a conexão. Na mesma transação que executará o SQL, confere banco, role, schema `public`, versão 17 e permissão de sessão para escrita. Reutiliza o lock transacional, ordem numérica, checksums e rollback das migrations locais. Uma segunda execução autorizada só aplica versões pendentes. A API faz bootstrap de metadados depois da migration. O comando local `npm run db:migrate` conserva a guarda contra hosts remotos e `NODE_ENV=production`.
+
+### Permissões da API
+
+No destino migrado, como proprietário, crie uma role dedicada **via SQL**. O exemplo usa `ecoflow_app` e pressupõe um banco exclusivo da aplicação, com os privilégios padrão do PostgreSQL 17 para o schema público. Execute o bloco de criação uma vez. Defina a senha por entrada oculta com `\password ecoflow_app` no psql conectado por TLS ao mesmo destino.
+
+```sql
+CREATE ROLE ecoflow_app LOGIN;
+GRANT USAGE ON SCHEMA public TO ecoflow_app;
+GRANT SELECT, INSERT ON public.installations, public.devices, public.measurements,
+    public.alerts, public.maintenances, public.solar_estimates TO ecoflow_app;
+GRANT UPDATE (credential_hash) ON public.devices TO ecoflow_app;
+GRANT UPDATE (status, resolved_at) ON public.alerts TO ecoflow_app;
+GRANT UPDATE, DELETE ON public.maintenances TO ecoflow_app;
+GRANT UPDATE ON public.solar_estimates TO ecoflow_app;
+ALTER ROLE ecoflow_app SET statement_timeout = '15s';
+```
+
+As consultas e transações de ingestão funcionam com PgBouncer em modo transacional. No endpoint com pooling o limite de execução do PostgreSQL vem da role. A API usa também um limite de leitura no cliente. Em uma conexão nova dessa role, confira `SELECT current_database(), current_user, current_schema();` e `SHOW statement_timeout;`. O valor esperado é `15s`. A aplicação dispensa acesso à tabela `schema_migrations`. [Pooling no Neon](https://neon.com/docs/connect/connection-pooling)
+
+## 3. Configurar o Render
+
+Quando houver autorização para publicar, conecte o repositório GitHub e use o Blueprint na raiz. O mesmo serviço pode ser criado manualmente com os valores abaixo. Aplicar o Blueprint cria ou atualiza serviços e pode iniciar o primeiro deploy. [render.yaml](../render.yaml) · [Blueprints do Render](https://render.com/docs/blueprint-spec)
+
+| Campo | Valor |
+| --- | --- |
+| Tipo, região e plano | Web Service, Node, Virginia, Free, uma instância |
+| Branch e diretório | `melhorias-v4`, `backend` |
+| Build e Start | `npm ci --omit=dev --ignore-scripts` e `npm start` |
+| Health Check Path | `/healthz` |
+| Auto-deploy | Desligado. Aplique futuras migrations antes de liberar a versão correspondente. |
+
+| Variável | Valor ou origem |
+| --- | --- |
+| `DATABASE_URL` | Segredo da role `ecoflow_app` no Neon, preferencialmente URL com pooling e `sslmode=verify-full`. |
+| `DEVICE_API_KEY`, `ADMIN_API_KEY` | Dois segredos aleatórios independentes. Use um gerador de senhas para gerar 64 caracteres hexadecimais por chave. A chave do dispositivo vai também na configuração privada do ESP32. |
+| `ALLOWED_ORIGINS` | Origem HTTPS exata e estável do frontend, por exemplo `https://seu-projeto.vercel.app`. Separe domínios adicionais por vírgula. Curingas, caminhos e barra final são recusados. |
+| `NODE_VERSION`, `NODE_ENV` | `24` e `production`, definidos no Blueprint. A versão principal corresponde à usada na suíte de preparação. |
+| `DATABASE_SSL`, `DATABASE_POOL_MAX`, `DEFAULT_SOURCE` | `true`, `3`, `real`, definidos no Blueprint. |
+| `DATABASE_CA` | Opcional. PEM de uma CA confiável, aceita quebras reais ou `\n`. |
+| `DEFAULT_INSTALLATION_ID`, `DEFAULT_DEVICE_ID` | Opcionais. Os UUIDs de bootstrap constam em `backend/.env.example`. Mantenha os IDs estáveis após a primeira inicialização. |
+| `PORT`, `RENDER` | Fornecidas pelo Render. A API escuta em `0.0.0.0:$PORT` e ignora o arquivo local de configuração nesse ambiente. |
+
+Use a mesma origem permitida para HTTP e para o handshake Socket.IO. O firmware pode enviar telemetria sem o cabeçalho Origin e continua precisando de `x-api-key`. A leitura da instalação é pública, inclusive histórico e descrições de manutenção. Limite esses campos a informações adequadas para exibição pública. Os comandos administrativos exigem `X-Admin-Key`. [Web Services do Render](https://render.com/docs/web-services)
+
+## 4. Configurar a Vercel
+
+Importe o mesmo repositório pela **raiz**, selecione **Other** e configure `melhorias-v4` como Production Branch. O arquivo de configuração define build `node scripts/build-frontend.js` e saída estática `dist`. Em **Production**, defina **somente** `ECOFLOW_BACKEND_URL` com a origem HTTPS efetiva do Render, sem barra final. O build insere essa origem pública no cliente compartilhado das sete telas. Alterar a origem exige novo build. Para usar Preview, configure uma API de teste e uma origem de preview estável autorizada nessa API. [vercel.json](../vercel.json) · [Configuração de build da Vercel](https://vercel.com/docs/builds/configure-a-build)
+
+Os pushes em `melhorias-v4` têm deploy automático desativado no `vercel.json`. Essa proteção também consta em `frontend/vercel.json` para projetos antigos cuja raiz na Vercel seja `frontend/`. Inicie a publicação manualmente quando houver autorização, usando a configuração da raiz do repositório. [Configuração Git da Vercel](https://vercel.com/docs/project-configuration/git-configuration)
+
+Para conferir a montagem local, execute o build na raiz de um checkout limpo.
+
+```powershell
+$env:ECOFLOW_BACKEND_URL = 'https://api.example.invalid'
+node scripts/build-frontend.js
+Remove-Item Env:ECOFLOW_BACKEND_URL
+```
+
+O comando apenas gera os arquivos. A origem de exemplo é reservada para testes. Para desenvolver, continue usando Live Server com `frontend/` e o backend Docker ou Node local.
+
+## 5. Operação e limites
+
+- **Saúde.** O Render consulta `/healthz`, que passa a responder após o bootstrap e não acorda o banco. Para diagnóstico de ponta a ponta, `GET /api/health` consulta a instalação e retorna 503 se a persistência falhar. Evite sondar essa segunda rota continuamente.
+- **Suspensão.** No Free, o Render pode suspender após 15 minutos sem tráfego de entrada. A primeira requisição pode levar cerca de um minuto. O frontend publicado admite até 90 segundos por requisição. O Neon Free suspende o compute após cinco minutos ociosos. Páginas abertas, tráfego WebSocket e telemetria podem manter os serviços ativos. Confira CU-horas, armazenamento e transferência no projeto. [Render Free](https://render.com/docs/free) · [Neon Free](https://neon.com/docs/introduction/plans) · [Suspensão do Neon](https://neon.com/docs/introduction/scale-to-zero)
+- **Tarefas.** No Render, o clima da instalação é consultado sob demanda e atualizado a cada dez minutos enquanto houver clientes Socket.IO. Estimativas solares reutilizam a última previsão compatível por até uma hora. O timer de simulação só grava no modo simulado. Sono ou reinício interrompem os timers. O processo reinicia em `DEFAULT_SOURCE`, e lacunas permanecem no histórico. Mantenha uma instância, pois seleção da simulação, cache e salas são locais ao processo.
+- **Volume de dados.** Uma simulação ou um ESP32 enviando a cada três segundos pode gerar cerca de 28.800 medições por dia. A aplicação conserva o histórico e seus índices. Encerre demonstrações pelo painel. A 0,25 CU contínua, 30 dias consomem cerca de 180 CU-horas, acima das 100 CU-horas mensais do projeto Free. Planeje a coleta contínua considerando também armazenamento, tráfego e períodos sem cobertura. [Cotas do Neon](https://neon.com/docs/introduction/plans)
+- **Clima.** Open-Meteo continua atendendo clima, geocodificação e irradiância. O endpoint aberto é de uso não comercial, com limite publicado de 10.000 chamadas por dia. As buscas por cidade também consomem a cota. Atribuição e indicação de dados antigos continuam visíveis. [Planos Open-Meteo](https://open-meteo.com/en/pricing)
+- **ESP32.** Configure a URL HTTPS completa de ingestão do Render, terminada em `/api/dados`, em `BACKEND_URL`. Configure também a CA raiz em `API_ROOT_CA`, sincronização NTP e a chave de dispositivo em `firmware/config.h`. O timeout HTTP do firmware é de cinco segundos. Durante uma partida a frio pode haver amostras perdidas, pois o firmware atual não mantém fila durável de reenvio.
+
+Após o primeiro deploy autorizado, confira `/healthz` e `/api/health`, abra as sete telas no domínio permitido e verifique o evento `atualizacao` da instalação no dashboard. Confira a previsão, a origem `real` e o estado sem medições até chegar telemetria. Ensaios de simulação, manutenção e ESP32 gravam dados e devem usar uma instalação destinada a testes. Para a suíte automatizada, configure `TEST_DATABASE_URL` com um PostgreSQL local isolado cujo nome termine em `_test`. [Testes locais](local-development.md#testes)

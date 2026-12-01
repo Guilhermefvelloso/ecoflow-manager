@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Economia · EcoFlow Manager</title>
+  <script src="shell.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="premium.css">
+  <link rel="stylesheet" href="analise.css">
+
+  <link rel="stylesheet" href="cinematic.css">
+  <script defer src="motion.js"></script>
+</head>
+<body>
+  <div id="app-shell"></div>
+  <main id="conteudo" class="workspace">
+    <header class="report-heading"><div><h1>Economia</h1><p>Economia da instalação e retorno projetado a partir das suas premissas.</p></div></header>
+    <div class="report-layout financial-layout">
+      <section class="report-panel output-summary">
+        <h2>Impacto no mês</h2>
+        <p class="report-caption" id="energy-source">Consultando dados da instalação…</p>
+        <dl class="output-values">
+          <div><dt>Economia estimada</dt><dd><small>R$</small> <span id="m-eco">—</span></dd><dd class="reading-note">Pela tarifa da instalação</dd></div>
+          <div><dt>CO₂ evitado estimado</dt><dd><span id="m-co2">—</span> <small>kg</small></dd><dd class="reading-note">0,475 kg de CO₂/kWh</dd></div>
+        </dl>
+      </section>
+      <section class="report-panel report-scenario" aria-labelledby="scenario-title">
+        <div class="report-panel-head"><div><h2 id="scenario-title">Projeção financeira</h2><p>Estimativa com os valores informados abaixo.</p></div></div>
+        <div class="report-scenario-grid">
+          <form id="report-roi-form" class="report-form" novalidate>
+            <label for="inp-investimento">Investimento inicial <span>R$</span></label>
+            <input id="inp-investimento" type="number" min="0.01" step="any"  required>
+            <label for="inp-tarifa">Tarifa de energia <span>R$/kWh</span></label>
+            <input id="inp-tarifa" type="number" min="0.001" step="any"  required>
+            <label for="inp-geracao">Geração mensal estimada <span>kWh</span></label>
+            <input id="inp-geracao" type="number" min="0" step="any"  required>
+            <button class="report-btn report-primary" type="submit">Calcular projeção</button>
+          </form>
+          <div class="report-projection">
+            <h3>Retorno estimado em 15 anos</h3>
+            <div class="report-roi-plot"><canvas id="roiChart" role="img" aria-label="Investimento inicial e economia estimada acumulada ao longo de 15 anos"></canvas><p id="report-roi-note" hidden></p></div>
+            <div id="roi-resultado" class="report-results" role="status"></div>
+          </div>
+        </div>
+        <p class="report-caption"><span id="roi-base">Informe as premissas para projetar o retorno.</span> A projeção mantém a tarifa e a geração mensal constantes. A projeção desconsidera juros, degradação e manutenção.</p>
+      </section>
+      <details class="report-panel report-consolidated">
+        <summary>Indicadores de energia e impacto</summary>
+        <p>Os indicadores de vida útil exigem histórico completo e data de instalação cadastrada.</p>
+        <dl class="report-missing">
+          <div><dt>Energia gerada (kWh)</dt><dd id="r-kwh-total">—</dd></div><div><dt>Economia total (R$)</dt><dd id="r-eco-total">—</dd></div>
+          <div><dt>CO₂ evitado (kg)</dt><dd id="r-co2">—</dd></div><div><dt>Tempo operando (meses)</dt><dd id="r-meses">—</dd></div>
+          <div><dt>Árvores equivalentes</dt><dd id="env-arvores">—</dd></div><div><dt>Emissões evitadas (km)</dt><dd id="env-km">—</dd></div>
+          <div><dt>Consumo residencial equivalente (meses)</dt><dd id="env-casas">—</dd></div>
+        </dl>
+        <p>Economia mensal e comparação entre geração real e estimada aguardam os agregados mensais.</p>
+      </details>
+    </div>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <script src="api-client.js"></script>
+  <script src="solar-view.js"></script>
+  <script src="app.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { HOUR, model, calculate, summarize, integrate, bounds } = require("../src/services/solar");
+const { createWeatherClient } = require("../src/services/weather-client");
+
+const site = { latitude: -22, longitude: -43, installedPowerW: 2000, tariffPerKwh: 0.75, timezone: "America/Sao_Paulo" };
+const setup = model(site);
+function payload(times, values, radiation = "shortwave_radiation") {
+  return { hourly_units: { [radiation]: "W/m²" }, hourly: { time: times, [radiation]: values } };
+}
+
+test("irradiância média horária conserva zero, lacunas, origem e instante final", () => {
+  const rows = calculate(payload([3600, 7200, 10800, 14400], [0, 1000, null, 500]), setup, 7200000);
+  assert.deepEqual(rows.map(r => r.powerW), [0, 1700, 850]);
+  assert.deepEqual(rows.map(r => r.kind), ["historical", "historical", "forecast"]);
+  assert.ok(rows.every(r => r.assumptions.source === "estimated"));
+  assert.throws(() => calculate(payload([0, 3601], [100, 200]), setup));
+  assert.throws(() => calculate(payload([3600], [-1]), setup));
+  assert.throws(() => calculate({ ...payload([3600], [1]), hourly_units: {} }, setup));
+});
+
+test("dias distintos, mês civil completo e horário de verão respeitam a cobertura", () => {
+  const installation = { ...site, timezone: "America/New_York", performanceRatio: 1 };
+  const now = Date.parse("2026-03-08T16:15:00Z");
+  const { first } = bounds(installation.timezone, now);
+  const start = first("2026-02-01"), end = first("2026-03-16");
+  const times = Array.from({ length: (end - start) / HOUR }, (_, i) => (start + (i+1) * HOUR) / 1000);
+  const rows = calculate(payload(times, times.map(t => t * 1000 > first("2026-03-09") ? 500 : 1000)), model(installation), now);
+  const result = summarize(rows, installation, now);
+  assert.equal(result.hours.length, 23);
+  assert.equal(result.days.length, 8);
+  assert.equal(result.current.powerW, 2000);
+  assert.equal(result.days[0].energyKWh, 46);
+  assert.equal(result.days[1].energyKWh, 24);
+  assert.equal(result.days[1].savings, 18);
+  assert.equal(result.monthlyKWh, 28 * 24 * 2);
+  assert.ok(result.hours.every(hour => hour.energyKWh === 2));
+  const partial = summarize(rows.slice(1, -1), installation, now);
+  assert.equal(partial.monthlyKWh, null);
+  assert.equal(partial.days.at(-1).energyKWh, null);
+  assert.equal(summarize([], site, now).current, null);
+});
+
+test("telemetria integra só segmentos cobertos, inclusive potência zero e recorte parcial", () => {
+  const series = [[0, 0], [120000, 2000], [900000, 0], [960000, 0]].map(([time, powerW]) =>
+    ({ measuredAt: new Date(time).toISOString(), powerW }));
+  assert.deepEqual(integrate(series, 60000, 960000), { kWh: 0.025, seconds: 120 });
+  assert.deepEqual(integrate(series.slice(-2), 0, 960000), { kWh: 0, seconds: 60 });
+  assert.deepEqual(integrate(series.slice(1,3), 0, 960000), { kWh: null, seconds: 0 });
+});
+
+test("Open-Meteo usa GTI com orientação cadastrada e compartilha consultas da mesma cidade", async () => {
+  let calls = 0;
+  const client = createWeatherClient({ requestJson: async url => {
+    const q = new URL(url).searchParams;
+    calls++;
+    assert.equal(q.get("hourly"), "global_tilted_irradiance");
+    assert.equal(q.get("tilt"), "20");
+    assert.equal(q.get("azimuth"), "180");
+    return payload([3600], [600], q.get("hourly"));
+  } });
+  const oriented = { ...site, tiltDeg: 20, azimuthDeg: 180 };
+  const [a,b] = await Promise.all([client.getSolar(oriented, 1), client.getSolar(oriented, 1)]);
+  assert.equal(calls, 1);
+  assert.equal(a[0].powerW, b[0].powerW);
+});
+
+test("consulta simultânea, reinício e falha externa preservam a série meteorológica separada", async () => {
+  const { createMonitoring } = require("../src/services/monitoring");
+  const { createMemoryRepository } = require("../src/repositories/memory-repository");
+  const { readConfig } = require("../config");
+  const config = readConfig({ DEVICE_API_KEY: "test-only-device".padEnd(64,"a"), ADMIN_API_KEY: "test-only-admin".padEnd(64,"b") });
+  const repository = createMemoryRepository();
+  await repository.initializeDefaults(config);
+  const settings = await repository.getInstallation(config.installationId);
+  let calls = 0;
+  const provider = { async getSolar() {
+    calls++;
+    return calculate(payload([Math.ceil(Date.now()/HOUR)*3600], [0]), model(settings));
+  } };
+  const monitoring = client => createMonitoring({ config, repository, weatherClient: client, publish() {} });
+  const first = monitoring(provider);
+  const query = service => service.solar(config.installationId);
+  const [a,b] = await Promise.all([query(first), query(first)]);
+  assert.equal(calls, 1);
+  assert.equal(a.generatedAt, b.generatedAt);
+  assert.equal((await query(monitoring(provider))).current.powerW, 0);
+  assert.equal(calls, 1);
+  const stored = await repository.latestSolar(config.installationId);
+  stored[0].generatedAt = new Date(Date.now() - 2*HOUR).toISOString();
+  await repository.saveSolar(config.installationId, stored);
+  const down = monitoring({ getSolar() { throw Error("offline"); } });
+  const stale = await query(down);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.generatedAt, stored[0].generatedAt);
+  assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"real"}), []);
+  assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"simulated"}), []);
+  repository.saveSolar = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
+  await assert.rejects(query(monitoring(provider)), {statusCode:503});
+});

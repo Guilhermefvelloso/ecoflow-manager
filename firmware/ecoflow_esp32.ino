@@ -5,7 +5,8 @@
  *   - ESP32 (qualquer modelo com WiFi)
  *   - Sensor de corrente ACS712 (5A, 20A ou 30A) — pino 34
  *   - Divisor de tensão resistivo (para medir tensão DC) — pino 35
- *   - Sensor de temperatura NTC 10kΩ (opcional) — pino 32
+ *   - Sensor de temperatura NTC 10kΩ — pino 32
+ *     O contrato de telemetria exige temperatura válida para enviar a leitura.
  *
  * Bibliotecas necessárias (instalar pelo Library Manager do Arduino IDE):
  *   - ArduinoJson  (versão 6.x)
@@ -19,21 +20,22 @@
  */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <math.h>
+#include <time.h>
+#include "config.h"  // Copie config.example.h; config.h fica fora do Git.
 
-// ── Configurações WiFi ────────────────────────────────
-const char* SSID     = "SEU_WIFI_AQUI";
-const char* PASSWORD = "SUA_SENHA_AQUI";
-
-// ── URL do backend (IP do computador na rede local) ───
-// Descubra seu IP: no terminal Windows rode `ipconfig`, no Linux/Mac `ifconfig`
-const char* BACKEND_URL = "http://192.168.1.100:3001/api/dados";
+// HTTP sem TLS só pode ser habilitado explicitamente em uma rede de testes.
+#ifndef ALLOW_INSECURE_HTTP
+#define ALLOW_INSECURE_HTTP false
+#endif
 
 // ── Pinos dos sensores ────────────────────────────────
 #define PINO_CORRENTE   34    // ACS712 — saída analógica
 #define PINO_TENSAO     35    // Divisor de tensão
-#define PINO_TEMP       32    // NTC 10kΩ (opcional)
+#define PINO_TEMP       32    // NTC 10kΩ
 
 // ── Configuração do ACS712 ────────────────────────────
 // ACS712-5A:  sensibilidade = 185 mV/A
@@ -49,6 +51,7 @@ const char* BACKEND_URL = "http://192.168.1.100:3001/api/dados";
 
 // ── Intervalo de envio (ms) ───────────────────────────
 #define INTERVALO_MS    3000
+#define HTTP_TIMEOUT_MS 5000
 
 // ── Variáveis globais ─────────────────────────────────
 unsigned long ultimoEnvio = 0;
@@ -66,7 +69,7 @@ void setup() {
   analogSetAttenuation(ADC_11db); // 0-3.6V
 
   // Conecta WiFi
-  WiFi.begin(SSID, PASSWORD);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Conectando ao WiFi");
   int tentativas = 0;
   while (WiFi.status() != WL_CONNECTED && tentativas < 20) {
@@ -82,6 +85,10 @@ void setup() {
   } else {
     Serial.println("\n❌ Falha no WiFi — operando offline");
   }
+
+  // A validação da validade dos certificados TLS exige relógio sincronizado.
+  // SNTP continuará tentando quando a rede voltar, sem bloquear o loop.
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 }
 
 // ─────────────────────────────────────────────────────
@@ -129,16 +136,66 @@ void loop() {
 }
 
 // ─────────────────────────────────────────────────────
+bool medidaValida(float valor, float minimo, float maximo) {
+  return isfinite(valor) && valor >= minimo && valor <= maximo;
+}
+
 void enviarDados(float tensao, float corrente, float potencia, float temperatura) {
+  // Mesmos limites do contrato POST /api/dados; rejeita NaN, infinito e NTC inválido.
+  if (!medidaValida(tensao, 0, 1500) ||
+      !medidaValida(corrente, 0, 100) ||
+      !medidaValida(potencia, 0, 150000) ||
+      !medidaValida(temperatura, -50, 150)) {
+    Serial.println("Leitura descartada: sensor inválido ou valor fora dos limites.");
+    return;
+  }
+
+  if (String(DEVICE_API_KEY).length() == 0) {
+    Serial.println("Envio bloqueado: configure DEVICE_API_KEY em config.h.");
+    return;
+  }
+
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("⚠️  WiFi desconectado — tentando reconectar...");
     WiFi.reconnect();
     return;
   }
 
+  // Os clientes precisam permanecer vivos até http.end().
+  WiFiClientSecure clienteTLS;
+  WiFiClient clienteHTTP;
   HTTPClient http;
-  http.begin(BACKEND_URL);
+  const String destino(BACKEND_URL);
+  bool iniciou = false;
+
+  if (destino.startsWith("https://")) {
+    if (String(API_ROOT_CA).length() == 0) {
+      Serial.println("Envio bloqueado: configure a CA do servidor em API_ROOT_CA.");
+      return;
+    }
+    if (time(nullptr) < 1700000000) {
+      Serial.println("Aguardando sincronização do relógio para validar TLS.");
+      return;
+    }
+    clienteTLS.setCACert(API_ROOT_CA);
+    clienteTLS.setHandshakeTimeout(10);
+    iniciou = http.begin(clienteTLS, destino);
+  } else if (destino.startsWith("http://") && ALLOW_INSECURE_HTTP) {
+    iniciou = http.begin(clienteHTTP, destino);
+  } else {
+    Serial.println("Envio bloqueado: use HTTPS; HTTP exige opt-in para rede de testes.");
+    return;
+  }
+
+  if (!iniciou) {
+    Serial.println("Não foi possível inicializar a conexão HTTP.");
+    return;
+  }
+  http.setConnectTimeout(HTTP_TIMEOUT_MS);
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-key", DEVICE_API_KEY);
 
   // Monta JSON
   StaticJsonDocument<200> doc;
@@ -154,6 +211,8 @@ void enviarDados(float tensao, float corrente, float potencia, float temperatura
 
   if (httpCode == 200) {
     Serial.println("✅ Dados enviados ao backend");
+  } else if (httpCode == 401) {
+    Serial.println("HTTP 401: confira DEVICE_API_KEY no config.h e no backend.");
   } else {
     Serial.printf("❌ Erro HTTP: %d\n", httpCode);
   }
@@ -165,13 +224,16 @@ void enviarDados(float tensao, float corrente, float potencia, float temperatura
 // Leitura de temperatura com NTC 10kΩ (equação Steinhart-Hart)
 float lerTemperatura() {
   int adc = analogRead(PINO_TEMP);
-  if (adc == 0) return 0;
+  // Circuito aberto/curto não representa uma temperatura de zero grau.
+  if (adc <= 0 || adc >= 4095) return NAN;
 
   float R_NTC = 10000.0 * ((4095.0 / adc) - 1.0);  // resistência do NTC
+  if (!isfinite(R_NTC) || R_NTC <= 0) return NAN;
   float tempK = 1.0 / (
     (1.0 / 298.15) +
     (1.0 / 3950.0) * log(R_NTC / 10000.0)
   );
 
-  return tempK - 273.15;   // Kelvin → Celsius
+  float temperatura = tempK - 273.15;   // Kelvin → Celsius
+  return medidaValida(temperatura, -50, 150) ? temperatura : NAN;
 }

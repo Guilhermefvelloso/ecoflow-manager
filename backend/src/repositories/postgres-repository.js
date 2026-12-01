@@ -1,0 +1,184 @@
+const { randomUUID } = require("node:crypto");
+const { mapRow, pagination, sourceValue, sameMeasurement, measurementInput, defaultRecords, repositoryError, validateTelemetryAlerts } = require("./shared");
+
+function createPostgresRepository(pool) {
+  async function connect() {
+    try { return await pool.connect(); }
+    catch { throw repositoryError(503, "Persistência indisponível. Tente novamente."); }
+  }
+  async function query(sql, values = [], client = pool) {
+    try { return await client.query(sql, values); }
+    catch (error) {
+      if (error.code === "23505") throw repositoryError(409, "Registro já existente.");
+      if (["23503", "23514", "23502", "22P02", "22003", "22007", "22008", "22001"].includes(error.code)) {
+        throw repositoryError(400, "Registro inválido ou relacionamento incompatível.");
+      }
+      throw repositoryError(503, "Persistência indisponível. Tente novamente.");
+    }
+  }
+  const one = async (sql, values, client) => mapRow((await query(sql, values, client)).rows[0]);
+  const many = async (sql, values) => (await query(sql, values)).rows.map(mapRow);
+
+  async function insertInstallation(input, client = pool, ignoreConflict = false) {
+    return one(`INSERT INTO installations(id,name,timezone,latitude,longitude,installed_power_w,tariff_per_kwh,investment,tilt_deg,azimuth_deg,performance_ratio)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ${ignoreConflict ? "ON CONFLICT (id) DO NOTHING" : ""} RETURNING *`,
+    [input.id || randomUUID(), input.name, input.timezone || "America/Sao_Paulo", input.latitude, input.longitude,
+      input.installedPowerW, input.tariffPerKwh ?? 0.95, input.investment ?? 0, input.tiltDeg ?? null, input.azimuthDeg ?? null, input.performanceRatio ?? 0.85], client);
+  }
+
+  async function insertDevice(input, client = pool, ignoreConflict = false) {
+    return one(`INSERT INTO devices(id,installation_id,name,kind,source,credential_hash,active)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ${ignoreConflict ? "ON CONFLICT (id) DO NOTHING" : ""} RETURNING *`,
+    [input.id || randomUUID(), input.installationId, input.name, input.kind || "sensor", sourceValue(input.source),
+      input.credentialHash ?? null, input.active ?? true], client);
+  }
+
+  async function insertMeasurement(input, client) {
+    const item = measurementInput(input);
+    // Mantém o vínculo estável até o commit, inclusive em reenvios concorrentes.
+    const device = await one(`SELECT id FROM devices
+      WHERE id = $1 AND installation_id = $2 AND source = $3 FOR KEY SHARE`,
+    [item.deviceId, item.installationId, item.source], client);
+    if (!device) throw repositoryError(400, "Dispositivo inexistente ou incompatível com a instalação ou origem.");
+
+    const created = await one(`INSERT INTO measurements(id,installation_id,device_id,source,measured_at,received_at,voltage_v,current_a,power_w,temperature_c,sequence,time_basis)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      ON CONFLICT (device_id,source,measured_at) DO NOTHING RETURNING *`,
+    [item.id, item.installationId, item.deviceId, item.source, item.measuredAt, item.receivedAt, item.voltageV, item.currentA, item.powerW, item.temperatureC, item.sequence, item.timeBasis], client);
+    if (created) return { measurement: created, created: true };
+    const existing = await one("SELECT * FROM measurements WHERE device_id = $1 AND source = $2 AND measured_at = $3", [item.deviceId, item.source, item.measuredAt], client);
+    if (!existing || !sameMeasurement(existing, item)) throw repositoryError(409, "Já existe outra medição para esse dispositivo e horário.");
+    return { measurement: existing, created: false };
+  }
+
+  function insertAlert(input, client = pool) {
+    return one(`INSERT INTO alerts(id,installation_id,device_id,source,severity,message,status,created_at,resolved_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [input.id || randomUUID(), input.installationId, input.deviceId ?? null, sourceValue(input.source), input.severity,
+      input.message, input.status || "active", input.createdAt || new Date().toISOString(), input.resolvedAt ?? null], client);
+  }
+
+  const repository = {
+    async initializeDefaults(options) {
+      const records = defaultRecords(options);
+      const client = await connect();
+      try {
+        await client.query("BEGIN");
+        await insertInstallation(records.installation, client, true);
+        await insertDevice(records.device, client, true);
+        await insertDevice(records.demoDevice, client, true);
+        const device = await one("SELECT * FROM devices WHERE id = $1 FOR UPDATE", [records.device.id], client);
+        const demo = await one("SELECT * FROM devices WHERE id = $1", [records.demoDevice.id], client);
+        if (device.installationId !== options.installationId || device.source !== "real"
+            || demo.installationId !== options.installationId || demo.source !== "simulated") {
+          throw repositoryError(409, "Dispositivos padrão pertencem a outra instalação ou origem.");
+        }
+        // Rotação da chave de bootstrap atualiza somente o dispositivo real padrão.
+        await query("UPDATE devices SET credential_hash = $1 WHERE id = $2", [records.device.credentialHash, records.device.id], client);
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+      return records;
+    },
+    getInstallation: id => one("SELECT * FROM installations WHERE id = $1", [id]),
+    listInstallations: () => many("SELECT * FROM installations ORDER BY created_at, id", []),
+    createInstallation: input => insertInstallation(input),
+    getDevice: id => one("SELECT * FROM devices WHERE id = $1", [id]),
+    listDevices(installationId, { source } = {}) {
+      const values = [installationId];
+      let filter = "";
+      if (source !== undefined) { values.push(sourceValue(source)); filter = " AND source = $2"; }
+      return many("SELECT * FROM devices WHERE installation_id = $1" + filter + " ORDER BY created_at, id", values);
+    },
+    createDevice: input => insertDevice(input),
+    findDeviceByCredentialHash: hash => one("SELECT * FROM devices WHERE credential_hash = $1 AND active = true AND source = 'real'", [hash]),
+    insertMeasurement: input => repository.saveTelemetry(input),
+    async saveTelemetry(input, alerts = []) {
+      const client = await connect();
+      try {
+        await client.query("BEGIN");
+        const result = await insertMeasurement(input, client);
+        if (result.created) {
+          validateTelemetryAlerts(result.measurement, alerts);
+          for (const alert of alerts) await insertAlert(alert, client);
+        }
+        await client.query("COMMIT");
+        return result;
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    },
+    latestMeasurements(installationId, source = "real") {
+      return many(`SELECT DISTINCT ON (device_id) * FROM measurements
+        WHERE installation_id = $1 AND source = $2 ORDER BY device_id, measured_at DESC, received_at DESC`, [installationId, sourceValue(source)]);
+    },
+    listMeasurements(installationId, options = {}) {
+      const { limit, offset } = pagination(options);
+      const values = [installationId, sourceValue(options.source)];
+      let filter = "installation_id = $1 AND source = $2";
+      for (const [key, expression] of [["from", "measured_at >="], ["to", "measured_at <="], ["deviceId", "device_id ="]]) {
+        if (options[key] !== undefined) { values.push(options[key]); filter += " AND " + expression + " $" + values.length; }
+      }
+      values.push(limit, offset);
+      return many("SELECT * FROM measurements WHERE " + filter + " ORDER BY measured_at DESC, id DESC LIMIT $" + (values.length - 1) + " OFFSET $" + values.length, values);
+    },
+    resolveSimulationFault(site,device,msg) {
+      return query("UPDATE alerts SET status='resolved',resolved_at=greatest(now(),created_at) WHERE installation_id=$1 AND device_id=$2 AND source='simulated' AND message=$3 AND status='active'",[site,device,msg]);
+    },
+    insertAlert: input => insertAlert(input),
+    listAlerts(installationId, options = {}) {
+      const { limit, offset } = pagination(options);
+      return many("SELECT * FROM alerts WHERE installation_id = $1 AND source = $2 ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4", [installationId, sourceValue(options.source), limit, offset]);
+    },
+    integratedEnergy(site, device, source, from, to) {
+      return one(`WITH samples AS (
+        SELECT measured_at AS t, power_w AS p,
+               lag(measured_at) OVER ordered AS previous_t, lag(power_w) OVER ordered AS previous_p
+        FROM measurements
+        WHERE installation_id = $1 AND device_id = $2 AND source = $3
+          AND measured_at BETWEEN $4::timestamptz - interval '5 minutes'
+                              AND least(now(), $5::timestamptz + interval '5 minutes')
+        WINDOW ordered AS (ORDER BY measured_at)
+      ), clipped AS (
+        SELECT p, previous_p, extract(epoch FROM t - previous_t)::float8 AS gap,
+               extract(epoch FROM greatest(previous_t, $4::timestamptz) - previous_t)::float8 AS left_s,
+               extract(epoch FROM least(t, $5::timestamptz) - previous_t)::float8 AS right_s
+        FROM samples
+        WHERE t > previous_t AND t - previous_t <= interval '5 minutes'
+          AND t > $4 AND previous_t < $5
+      )
+      SELECT sum((previous_p + (p - previous_p) * (left_s + right_s) / (2 * gap)) *
+                 (right_s - left_s)) / 3600000 AS "kWh",
+             coalesce(sum(right_s - left_s), 0) AS seconds FROM clipped`,
+      [site, device, source, new Date(from).toISOString(), new Date(to).toISOString()]);
+    },
+    async saveSolar(id, rows) {
+      await query(`INSERT INTO solar_estimates(installation_id,end_at,kind,generated_at,power_w,irradiance,assumptions)
+        SELECT $1,r."endAt",r.kind,r."generatedAt",r."powerW",r.irradiance,r.assumptions FROM jsonb_to_recordset($2::jsonb)
+        AS r("endAt" timestamptz,kind text,"generatedAt" timestamptz,"powerW" float8,irradiance float8,assumptions jsonb)
+        ON CONFLICT (installation_id,end_at,kind) DO UPDATE SET generated_at=excluded.generated_at,power_w=excluded.power_w,
+        irradiance=excluded.irradiance,assumptions=excluded.assumptions WHERE solar_estimates.generated_at < excluded.generated_at`,[id,JSON.stringify(rows)]);
+    },
+    latestSolar(id) {
+      return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates WHERE installation_id=$1
+        AND generated_at=(SELECT max(generated_at) FROM solar_estimates WHERE installation_id=$1) ORDER BY end_at`,[id]);
+    },
+    updateMaintenance(id,input) {
+      return one(`UPDATE maintenances SET description=$3,performed_at=$4,device_id=$5 WHERE id=$1 AND installation_id=$2 RETURNING id, installation_id, device_id, description, performed_at::text, created_at`,[id,input.installationId,input.description,input.performedAt,input.deviceId]);
+    },
+    deleteMaintenance(id,site) { return one("DELETE FROM maintenances WHERE id=$1 AND installation_id=$2 RETURNING id",[id,site]); },
+    createMaintenance(input) {
+      return one(`INSERT INTO maintenances(id,installation_id,device_id,description,performed_at)
+        VALUES ($1,$2,$3,$4,$5) RETURNING id,installation_id,device_id,description,performed_at::text,created_at`,
+      [input.id || randomUUID(), input.installationId, input.deviceId ?? null, input.description, input.performedAt]);
+    },
+    listMaintenances(installationId, options = {}) {
+      const { limit, offset } = pagination(options);
+      // DATE representa uma data civil; não deve passar pelo parser de Date/fuso local do pg.
+      return many("SELECT id,installation_id,device_id,description,performed_at::text,created_at FROM maintenances WHERE installation_id = $1 ORDER BY performed_at DESC,id DESC LIMIT $2 OFFSET $3", [installationId, limit, offset]);
+    },
+    close: () => pool.end(),
+  };
+  return repository;
+}
+
+module.exports = { createPostgresRepository };

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: ecoflow-manager-api
+    runtime: node
+    region: virginia
+    plan: free
+    branch: melhorias-v4
+    rootDir: backend
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_SSL
+        value: "true"
+      - key: DATABASE_POOL_MAX
+        value: "3"
+      - key: DEFAULT_SOURCE
+        value: real
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DEVICE_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false

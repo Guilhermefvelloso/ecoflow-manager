@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Geração · EcoFlow Manager</title>
+  <script src="shell.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="premium.css">
+  <link rel="stylesheet" href="analise.css">
+  <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="cinematic.css">
+  <script defer src="motion.js"></script>
+</head>
+<body>
+  <div id="app-shell"></div>
+  <main id="conteudo" class="workspace">
+    <header class="report-heading"><div><h1>Geração</h1><p>Energia acumulada, potência registrada e potencial meteorológico.</p></div></header>
+    <div class="report-layout generation-layout">
+      <section class="report-panel output-summary">
+        <h2>Energia da instalação</h2>
+        <p class="report-caption" id="energy-source">Consultando dados da instalação…</p>
+        <dl class="output-values">
+          <div><dt>Geração hoje</dt><dd><span id="m-gen">—</span> <small>kWh</small></dd><dd class="reading-note" id="d-gen">Aguardando consolidação</dd></div>
+          <div><dt>Geração no mês</dt><dd><span id="m-mes">—</span> <small>kWh</small></dd><dd class="reading-note" id="d-mes">Sem intervalos medidos</dd></div>
+        </dl>
+      </section>
+      <section class="report-panel history-tile" aria-labelledby="history-title">
+          <div class="dash-tile-heading">
+            <h2 id="history-title">Histórico de potência</h2>
+            <label class="report-filter">Origem<select id="generation-source"><option value="">Modo ativo</option><option value="real">Medições reais</option><option value="simulated">Simulação</option></select></label>
+            <div class="tabs dash-period" role="group" aria-label="Período do histórico">
+              <button class="tab active" aria-pressed="true" onclick="setView('hoje',this)">Hoje</button><button class="tab" aria-pressed="false" onclick="setView('semana',this)">Semana</button><button class="tab" aria-pressed="false" onclick="setView('mes',this)">Mês</button>
+            </div>
+          </div>
+          <div class="history-meta"><span class="chart-key"><i></i><span id="gen-legend">Potência (kW)</span></span><span id="history-zone"></span></div>
+          <div class="history-plot"><canvas id="genChart" role="img" aria-label="Amostras de potência no período. Valores disponíveis na tabela abaixo."></canvas><div class="plot-empty" id="gen-empty" role="status">Consultando histórico…</div></div>
+          <details id="history-table" class="history-table"><summary>Amostras do período <span id="history-count"></span></summary>
+            <table><caption class="dash-sr">Amostras mais recentes primeiro</caption><thead><tr><th scope="col">Horário</th><th scope="col">Potência (kW)</th><th scope="col">Origem</th></tr></thead><tbody id="history-body"></tbody></table>
+            <button type="button" id="history-more" class="dash-button" hidden>Mostrar mais amostras</button>
+          </details>
+        </section>
+      <section class="solar-outlook" id="solar-outlook" data-compare aria-label="Análise da geração estimada"></section>
+    </div>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <script src="api-client.js"></script>
+  <script src="solar-view.js"></script>
+  <script src="app.js"></script>
+  <script src="suporte.js"></script>
+</body>
+</html>

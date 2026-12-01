@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "node scripts/build-frontend.js",
+  "outputDirectory": "dist",
+  "cleanUrls": false,
+  "git": {
+    "deploymentEnabled": {
+      "melhorias-v4": false
+    }
+  }
+}

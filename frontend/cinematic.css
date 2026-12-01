@@ -1,0 +1,327 @@
+/* EcoFlow 4.0 · Emerald / Solar. Shared finish, loaded after page styles. */
+@font-face { font-family:Manrope; src:url("assets/manrope-latin.woff2") format("woff2"); font-style:normal; font-weight:200 800; font-display:swap; }
+:root,[data-theme="dark"] {
+  --bg:#071619; --bg2:#10252a; --bg3:#173037; --bg4:#26434a;
+  --rail-bg:#081b1e; --border:#29464b; --grid:#234047; --control:#67868a;
+  --text:#eef8f4; --text2:#b1c8c8; --text3:#92adae;
+  --verde:#4ee3ae; --verde2:#17a87c; --amber:#f5bd67;
+  --wash:#123e34; --hero:#10362f; --radius:14px;
+  --sans:Manrope,"Segoe UI",sans-serif; --display:Manrope,"Segoe UI",sans-serif;
+  --ease:cubic-bezier(.16,1,.3,1); --pad:clamp(20px,2.3vw,36px);
+}
+[data-theme="light"] {
+  --bg:#eef4f3; --bg2:#fff; --bg3:#e6efec; --bg4:#d4e3df;
+  --rail-bg:#f9fcfb; --border:#c6d9d4; --grid:#dce7e3; --control:#6c8880;
+  --text:#12372e; --text2:#47665e; --text3:#526e65;
+  --verde:#087655; --verde2:#087655; --amber:#8a590f; --wash:#d3eee2; --hero:#e0f0e8;
+}
+body { background:radial-gradient(ellipse at 90% 0%,#163f392c,transparent 44%),var(--bg); font-size:14px; }
+button,input,select,textarea { font-family:var(--sans); accent-color:var(--verde); caret-color:var(--verde); }
+button,a,input,select,summary { -webkit-tap-highlight-color:transparent; }
+::selection { background:var(--verde); color:var(--bg); }
+html { scrollbar-color:var(--control) var(--bg); }
+h1,.report-heading h1 { font-weight:700; font-size:clamp(2rem,3.2vw,3rem); letter-spacing:-.04em; }
+h2 { text-wrap:balance; }
+.workspace { padding-top:25px; }
+.ef-bar { min-height:70px; border-color:var(--border); }
+.ef-sidebar { background:linear-gradient(180deg,var(--rail-bg) 65%,var(--hero)); padding-top:25px; }
+.ef-brand { gap:11px; letter-spacing:-.04em; font-size:24px; }
+.ef-brand b { background:none; color:var(--verde); width:40px; height:42px; }
+.ef-brand b svg { width:40px; height:40px; }
+.ef-brand small { font-size:9px; letter-spacing:.16em; color:var(--text2); }
+.ef-sidebar nav { margin-top:36px; }
+.ef-sidebar nav a { min-height:48px; border:1px solid transparent; transition:background .2s,border-color .2s,color .2s; font-size:13px; }
+.ef-sidebar nav a[aria-current] { background:linear-gradient(110deg,var(--wash),var(--bg3)); border-color:color-mix(in srgb,var(--verde) 25%,var(--border)); box-shadow:none; color:var(--text); }
+.ef-sidebar nav a[aria-current] .icon { color:var(--verde); }
+.ef-sidebar nav a:hover .icon { transform:translateY(-2px); }
+.ef-sidebar .icon { transition:transform .25s var(--ease); }
+.ef-eva { display:flex; align-items:center; gap:10px; padding:14px 10px; color:var(--text2); font-size:12px; }
+.ef-eva:hover { color:var(--verde); }
+[data-rail="closed"] .ef-eva span { display:none; }
+.ef-crumb { font-size:12px; }
+.ef-iconbtn { border-radius:50%; }
+.dash-intro,.op-heading,.report-heading { margin-bottom:22px; }
+.dash-connection { max-width:250px; font-size:11px; }
+.dash-grid,.op-bento,.report-layout { gap:16px; }
+.workspace :is(.dash-tile,.op-card,.report-panel),.solar-outlook {
+  padding:22px; border-radius:14px; border:1px solid var(--border);
+  background-color:var(--bg2); box-shadow:none; animation:none;
+  transition:border-color .25s,background-color .25s;
+}
+.workspace :is(.dash-tile,.op-card,.report-panel):hover { border-color:color-mix(in srgb,var(--verde) 32%,var(--border)); }
+.dash-tile h2,.op-card h2,.report-panel h2 { font-size:1.05rem; letter-spacing:-.025em; font-weight:700; }
+.solar-outlook { background:linear-gradient(105deg,#092724 0%,#092724ee 42%,#09272444 100%),url("assets/solar-dawn.webp") right 62% / cover; color:#eef8f4; border-color:#346158; }
+.solar-outlook::before { display:none; }
+.solar-head h2 { font-size:clamp(1.35rem,2vw,1.8rem); font-weight:650; }
+.solar-head>span { font-size:.72rem; color:#f5c982; }
+.solar-total { margin:12px 0 16px; color:#c0d8cd; }
+.solar-total strong { color:#61edb9; font-size:clamp(3.4rem,5vw,4.8rem); font-weight:650; letter-spacing:-.04em; }
+.solar-outlook .solar-method,.solar-outlook .solar-values span,.solar-outlook .solar-days span,.solar-outlook .profile-heading,.solar-outlook .profile-scale { color:#c0d8cd; }
+.solar-outlook .solar-values strong,.solar-outlook .profile-reading { color:#eef8f4; }
+.solar-values { gap:20px; margin:14px 0; }
+.solar-values>div { border-color:#54837566; }
+.solar-values strong { font-size:1.1rem; }
+.solar-values span { font-size:.73rem; margin-bottom:4px; }
+.solar-outlook { display:grid; grid-template-columns:minmax(180px,.8fr) minmax(0,1.6fr); column-gap:24px; align-content:start; }
+.solar-head,.solar-values,.solar-method,.solar-outlook>details,.solar-actions { grid-column:1/-1; }
+.solar-total { align-self:center; margin:12px 0; }
+.solar-profile { margin:16px 0 6px; min-width:0; }
+.solar-total strong { font-size:clamp(2.7rem,4.3vw,4.5rem); }
+.solar-total { font-size:1rem; }
+.solar-values { margin:8px 0 2px; }
+.solar-values>div { padding:9px 0; }
+.solar-outlook>.solar-method { margin:4px 0; }
+.solar-outlook>details>summary { padding:5px 0; min-height:30px; }
+.solar-actions { padding-top:4px; }
+.solar-outlook>.solar-assumptions { grid-column:1; }
+.solar-outlook>details:not([class]) { grid-column:2; }
+.solar-outlook>.solar-assumptions[open] { grid-column:1/-1; }
+.solar-outlook>.solar-assumptions[open]+details { grid-column:1/-1; }
+.solar-profile .profile-bars { height:80px; }
+.solar-method { font-size:.76rem; margin-block:8px; }
+.solar-outlook details { font-size:.79rem; }
+.solar-outlook summary { min-height:36px; }
+.solar-actions { margin-bottom:0; padding-top:8px; }
+.solar-actions a { color:#9bf1ce; font-size:.74rem; }
+.solar-actions button { min-height:40px; background:#163e35; border-color:#548375; color:#eef8f4; font-size:.76rem; }
+.solar-outlook .forecast-compare select { background:#12372e; color:#eef8f4; }
+.solar-outlook .forecast-compare p { color:#c0d8cd; }
+.profile-bars { height:100px; background:repeating-linear-gradient(0deg,#afcdb11c 0 1px,transparent 1px 25%); }
+.profile-bars .sample::after { background:linear-gradient(0deg,#b77e2b88,#ffd083); transition:height .45s var(--ease),filter .2s; }
+.profile-bars .selected { background:#80b99d22; outline-color:#d9b873; }
+.profile-bars .selected::after { filter:brightness(1.3); }
+.profile-reading { font-size:.76rem; }
+.profile-scale { font-size:.68rem; }
+.climate-tile { display:flex; flex-direction:column; background:radial-gradient(ellipse at 100% 0%,#a98b4326,transparent 70%),var(--bg2); }
+.weather-reading { margin-top:24px; }
+.weather-reading strong { font-size:3.5rem; font-weight:600; letter-spacing:-.04em; }
+.weather-pairs { margin-top:auto; padding-block:18px 4px; }
+.weather-pairs dd { font-size:1.06rem; }
+@media(min-width:781px) {
+  .climate-tile .weather-pairs { display:flex; flex-direction:column; gap:0; padding:8px 0 0; }
+  .climate-tile .weather-pairs>div { display:flex; align-items:baseline; justify-content:space-between; padding:8px 0; border-top:1px solid var(--border); }
+  .climate-tile .weather-pairs dd { margin:0; }
+}
+.solar-factor { padding-top:13px; }
+.power-tile { background:linear-gradient(135deg,#123e34,#0d2b2c); border-color:#346158; }
+.power-tile::before { display:none; }
+.power-face { min-height:128px; }
+.power-reading strong { font-size:3.8rem; letter-spacing:-.04em; }
+.pv-illustration { max-height:135px; width:45%; }
+.power-sensors { margin-top:15px; padding-top:12px; }
+.power-source { line-height:1.5; }
+.history-plot { height:170px; }
+.history-meta { font-size:.7rem; }
+.dash-period .tab { min-height:34px; font-size:.72rem; letter-spacing:0; }
+.dash-period .tab.active { color:var(--verde); background:var(--wash); box-shadow:none; }
+.plot-empty,.op-chart-state,.report-plot-note,#report-roi-note {
+  background:var(--bg2); border:1px dashed var(--control); border-radius:10px;
+  padding:18px; gap:12px; font-size:.8rem; line-height:1.6; color:var(--text2);
+}
+.plot-empty:not(:empty)::before,.op-chart-state:not(:empty)::before,.report-plot-note::before {
+  content:""; width:28px; height:28px; margin:0 auto; opacity:.8;
+  background:var(--verde); mask:url("assets/signal.svg") center / contain no-repeat;
+}
+.nominal-dial { min-height:136px; }
+.nominal-dial strong { font-size:2.6rem; letter-spacing:-.04em; }
+.nominal-detail { font-size:.75rem; }
+.energy-readings { margin-top:12px; gap:12px 15px; }
+.energy-readings dd { font-size:1.65rem; letter-spacing:-.03em; }
+.energy-readings .reading-note { font-size:.68rem; }
+.energy-readings dt { font-size:.7rem; }
+.alerts-tile .alert-list { font-size:.82rem; line-height:1.65; min-height:50px; }
+.panels-tile .panel-grid { color:var(--text2); font-size:.85rem; }
+.panel-cell { padding:15px; }
+.op-card .op-chart { height:190px; }
+.op-sky { min-height:270px; background:linear-gradient(110deg,#0b2c2f 5%,#0b2c2fbb 55%,#0b2c2f22),url("assets/solar-dawn.webp") right 60% / cover; }
+.op-sky .op-link { color:#a2f2d1; }
+.op-atmosphere { opacity:.45; }
+.op-sky-temp { font-size:4.6rem; letter-spacing:-.04em; }
+.op-weather-readings { gap:24px; margin-top:24px; }
+.op-weather-readings dd { margin-top:6px; font-size:1.9rem; }
+.op-counts dd,.op-big { letter-spacing:-.04em; }
+.op-registry { gap:8px; }
+.op-windows { gap:0; }
+.op-windows>div { padding:15px 0; border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums; }
+.op-windows>div:first-child { color:var(--verde); }
+.inventory-select { min-height:72px; padding:14px 16px; transition:background .2s,border-color .2s; }
+.inventory-select[aria-pressed="true"] { box-shadow:none; background:var(--wash); }
+.inventory-select small { margin-top:5px; color:var(--text2); }
+.op-card-head { align-items:flex-start; }
+.op-caption { line-height:1.6; font-size:.79rem; }
+.op-forecast { gap:0; border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.op-forecast .forecast-card { border:0; border-right:1px solid var(--border); border-radius:0; background:transparent; padding:18px 8px; transition:background .2s; }
+.op-forecast .forecast-card:last-child { border-right:0; }
+.op-forecast .forecast-card:hover { background:var(--bg3); transform:none; }
+.array-details { border:1px solid var(--border); border-radius:12px; background:var(--bg2); padding:10px 18px; }
+.array-details>summary { font-size:.9rem; }
+.op-form { gap:12px; }
+.input-field,.report-form input,.report-filter select { border-color:var(--control); transition:border-color .2s,box-shadow .2s; }
+.workspace .input-field { font-family:var(--sans); font-size:.82rem; }
+.input-field:focus,.report-form input:focus { border-color:var(--verde); box-shadow:0 0 0 3px color-mix(in srgb,var(--verde) 12%,transparent); }
+.report-jumps { gap:4px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+.report-jumps a { font-size:.8rem; text-decoration:none; padding:10px 16px; border-radius:8px; }
+.report-jumps a:hover { background:var(--wash); }
+.report-number strong { letter-spacing:-.04em; color:var(--verde); }
+.report-window { background:linear-gradient(150deg,var(--wash),var(--bg2)); }
+.report-table th { font-family:var(--sans); font-size:.7rem; }
+.report-table td { padding-block:13px; }
+.report-scenario-grid { gap:32px; }
+.report-results { gap:0; border-block:1px solid var(--border); }
+.report-results .roi-item { border-radius:0; background:transparent; padding:16px 10px; }
+.report-results .roi-value { font-size:1.3rem; color:var(--verde); }
+.report-caption { line-height:1.7; }
+#chat-btn.eva-launch { background:var(--wash); border-color:var(--border); color:var(--verde); font-size:.8rem; }
+#chat-btn.eva-launch:hover { background:var(--bg3); }
+.eva-dialog { box-shadow:0 24px 80px #020b0a66; }
+.eva-head { background:linear-gradient(130deg,var(--wash),var(--bg2)); }
+.eva-options button:hover { transform:translateX(2px); }
+:is(.dash-button,.report-btn,.op-action,.op-search-btn,.solar-actions button,.ef-iconbtn,.enter) { transition:transform .22s var(--ease),background .2s,border-color .2s,box-shadow .2s; }
+:is(.dash-button,.report-btn,.op-action,.op-search-btn,.solar-actions button,.ef-iconbtn,.enter):hover:enabled { transform:translateY(-2px); }
+:is(.dash-button,.report-btn,.op-action,.op-search-btn,.solar-actions button,.ef-iconbtn,.enter):active:enabled { transform:translateY(0) scale(.98); }
+summary { transition:color .2s; } summary:hover { color:var(--verde); }
+.reveal-pending { opacity:0; translate:0 var(--reveal-shift,16px); }
+.workspace section:has(button,select,input,summary,a) { --reveal-shift:0px; }
+.reveal-in { animation:ef-reveal .65s var(--ease) var(--reveal-delay,0ms) both !important; }
+@keyframes ef-reveal { from { opacity:0; translate:0 var(--reveal-shift,16px); } to { opacity:1; translate:0 0; } }
+@media(min-width:1001px) {
+  #device-bento>.op-card:nth-child(1) { grid-column:span 4; grid-row:1; }
+  #device-bento>.op-card:nth-child(2) { grid-column:5/-1; grid-row:1/3; }
+  #device-bento>.op-card:nth-child(4) { grid-column:1/5; grid-row:2; }
+  #device-bento>.array-details { grid-row:3; }
+  #device-bento>#manutencao { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:0 36px; align-items:start; }
+  #manutencao>h2 { grid-column:1; }
+  #manutencao>.op-form { grid-column:1; grid-row:2/8; margin-bottom:0; }
+  #manutencao>h3 { grid-column:2; grid-row:1; margin:0; font-size:1.05rem; }
+  #manutencao>:is(.manut-list,p) { grid-column:2; }
+  .dash-grid>.solar-outlook { grid-column:span 8; }
+  .dash-grid>.climate-tile { grid-column:span 4; }
+  .dash-grid>.power-tile { grid-column:span 5; }
+  .dash-grid>.history-tile { grid-column:span 7; }
+  .dash-grid>.nominal-tile { grid-column:span 3; }
+  .dash-grid>.energy-tile { grid-column:span 5; }
+  .dash-grid>.alerts-tile { grid-column:span 4; }
+}
+@media(min-width:781px) and (max-width:1000px) {
+  .solar-outlook { display:block; }
+  .dash-grid>.solar-outlook,.dash-grid>.climate-tile,.dash-grid>.power-tile,.dash-grid>.history-tile { grid-column:span 6; }
+  .dash-grid>.nominal-tile,.dash-grid>.energy-tile,.dash-grid>.alerts-tile { grid-column:span 4; }
+  .weather-pairs { grid-template-columns:1fr; gap:8px; }
+  .weather-pairs>div { display:flex; justify-content:space-between; }
+  .solar-head>span { width:100%; }
+  .power-reading strong { font-size:3rem; }
+}
+@media(max-width:780px) {
+  .solar-outlook { display:block; }
+  .dash-grid>* { grid-column:1/-1 !important; }
+  .ef-eva span { display:inline !important; }
+  .workspace { padding-top:22px; }
+  .workspace :is(.dash-tile,.op-card,.report-panel),.solar-outlook { padding:20px; }
+  .dash-actions { gap:8px; }
+  .dash-connection { max-width:none; flex-basis:100%; }
+  .climate-tile .weather-reading { margin-top:12px; }
+  .weather-pairs { margin-top:10px; padding-top:10px; }
+  .report-scenario-grid { gap:24px; }
+  .ef-crumb { min-width:0; }
+  .ef-crumb span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .op-forecast { grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); }
+  .op-forecast .forecast-card { border-bottom:1px solid var(--border); }
+}
+@media(max-width:420px) {
+  .solar-head>span { width:100%; }
+  .solar-values { grid-template-columns:1fr; gap:3px; }
+  .solar-values>div { display:flex; align-items:center; justify-content:space-between; gap:14px; }
+  .solar-values strong { font-size:.95rem; white-space:nowrap; }
+  .solar-actions { gap:12px; }
+  .dash-period .tab { padding-inline:9px; }
+  .power-sensors { gap:6px; }
+  .op-sky-temp { font-size:3.5rem; }
+}
+[data-theme="light"] .solar-outlook { background:linear-gradient(105deg,#e2f3e9 30%,#e2f3e9dc 65%,#e2f3e999),url("assets/solar-dawn.webp") right 65% / cover; color:var(--text); border-color:#b8d5c8; }
+[data-theme="light"] .solar-outlook :is(.solar-method,.solar-values span,.solar-days span,.profile-heading,.profile-scale,.forecast-compare p) { color:#365c4c; }
+[data-theme="light"] .solar-outlook :is(.solar-values strong,.profile-reading) { color:#12372e; }
+[data-theme="light"] .solar-total { color:#365c4c; }
+[data-theme="light"] .solar-total strong,[data-theme="light"] .solar-actions a { color:#087655; }
+[data-theme="light"] .solar-head>span { color:#80500b; }
+[data-theme="light"] .solar-actions button { background:#0a684b; color:white; border-color:transparent; }
+[data-theme="light"] .solar-outlook .forecast-compare select { background:white; color:var(--text); }
+[data-theme="light"] .profile-bars { background:repeating-linear-gradient(0deg,#264b3526 0 1px,transparent 1px 25%); }
+[data-theme="light"] .profile-bars .sample::after { background:linear-gradient(0deg,#bc843277,#a66a16); }
+[data-theme="light"] .power-tile { background:linear-gradient(135deg,#d7eee3,#f4faf6); }
+[data-theme="light"] .op-sky { background:linear-gradient(110deg,#e2ede5 5%,#e2ede5e8 50%,#e2ede5aa),url("assets/solar-dawn.webp") right 60% / cover; }
+[data-theme="light"] .op-sky .op-link { color:#087655; }
+@media(prefers-reduced-motion:reduce) {
+  .reveal-pending { opacity:1; translate:none; }
+  .reveal-in { animation:none !important; }
+  *,*::before,*::after { scroll-behavior:auto !important; animation:none !important; transition:none !important; }
+}
+
+/* Shared console: display type, surfaces and persistent navigation. */
+:root,[data-theme="dark"] {
+  --title-face:Georgia,"Times New Roman",serif;
+  --bg:#031311; --bg2:#0b211e; --bg3:#15382e; --grid:#335046; --rail-bg:#031813;
+  --text:#eff8f2; --text2:#c0d3c7; --text3:#a0b8aa; --border:#305547;
+  --verde:#98ed98; --verde2:#46c779; --wash:#143e29; --hero:#0c352b;
+  --tile:linear-gradient(145deg,#153b30 0%,#0d2823 32%,#071b1b 100%);
+}
+[data-theme="light"] {
+  --title-face:Georgia,"Times New Roman",serif;
+  --bg:#edf3ea; --bg2:#fcfdf8; --bg3:#e3eee3; --border:#aec4b1;
+  --text:#152e24; --text2:#415e4c; --text3:#506c58; --verde:#176539;
+  --tile:linear-gradient(155deg,#e1efde,#fcfdf9 58%,#f4f8ef);
+}
+@media(min-width:1151px){:root[data-rail="open"]{--rail:clamp(216px,15.5vw,260px)}}
+body { background:var(--bg); }
+.ef-sidebar { isolation:isolate; background:var(--rail-bg); }
+.ef-sidebar::before { content:""; position:absolute; z-index:-1; pointer-events:none; inset:auto 0 100px; height:min(32vh,320px); background:linear-gradient(180deg,var(--rail-bg),transparent 22% 75%,var(--rail-bg)),url("assets/forest-leaves.webp") center / cover; }
+[data-rail="closed"] .ef-sidebar::before { opacity:.18; }
+@media(max-height:730px){.ef-sidebar::before{opacity:.14}}
+[data-theme="light"] .ef-sidebar::before { opacity:.12; }
+.ef-brand { font:700 29px/.91 var(--title-face); letter-spacing:-.035em; }
+.ef-brand small { font:700 .78em/1.2 var(--title-face); color:var(--text); letter-spacing:-.02em; text-transform:none; }
+.ef-brand em { color:var(--verde); font-style:normal; }
+.ef-brand b { color:var(--verde); }
+.ef-sidebar nav a[aria-current] { background:linear-gradient(100deg,var(--wash),color-mix(in srgb,var(--bg2) 70%,var(--verde2))); border-color:color-mix(in srgb,var(--verde) 42%,var(--border)); box-shadow:inset 2px 0 var(--verde); }
+.ef-sidebar nav a,.ef-bottom button { font-size:.89rem; }
+.ef-bottom { border-top:1px solid var(--border); }
+.ef-bar { min-height:61px; padding-block:8px; background:var(--rail-bg); }
+.ef-crumb .icon { color:var(--verde); width:18px; height:18px; }
+.ef-crumb time { border-left:1px solid var(--border); padding-left:16px; margin-left:8px; font-size:.83rem; color:var(--text2); }
+@media(max-width:620px){.ef-crumb time{display:none}}
+.ef-crumb #shell-site { color:var(--text); font-weight:700; }
+.ef-tools time { font-variant-numeric:tabular-nums; }
+.op-heading h1,.report-heading h1,.board-heading h1 { font:700 clamp(2.05rem,3.05vw,3.2rem)/1.05 var(--title-face); letter-spacing:-.035em; }
+.op-heading h1::after,.report-heading h1::after,.board-heading h1::after { content:"";display:block;width:52px;height:3px;background:var(--verde);margin-top:9px;border-radius:4px; }
+.workspace .op-card:not(.op-sky,.op-array),.workspace .report-panel { background:var(--tile); box-shadow:inset 0 1px 0 #b9f6bd13; }
+.op-card h2,.report-panel h2,.solar-head h2 { font-family:var(--title-face); font-size:clamp(1.15rem,1.5vw,1.5rem); letter-spacing:-.026em; }
+/* Page-specific controls share the same type, border and focus tokens. */
+.settings-page { width:min(100%,760px); }
+.settings-page label { display:flex; align-items:center; justify-content:space-between; gap:20px; border-bottom:1px solid var(--border); padding:20px 0; font-weight:650; }
+.settings-page small { display:block; font-size:.8rem; font-weight:400; color:var(--text2); margin-top:4px; }
+.settings-page select { min-height:44px; padding:6px 10px; border:1px solid var(--control); border-radius:8px; background:var(--bg); color:var(--text); }
+.settings-page input { width:20px;height:20px; flex-shrink:0; }
+#preference-feedback:not(:empty) { margin-top:12px; color:var(--verde); }
+.report-forecast-export { grid-column:1/-1; padding:12px 18px; border:1px solid var(--border); border-radius:12px; background:var(--bg2); }
+.report-forecast-export summary { padding-block:5px; font-weight:650; }
+#forecast-export { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin:10px 0 4px; }
+#forecast-export .report-exports { flex-wrap:wrap; }
+.generation-layout .history-tile { grid-column:2; }
+.generation-layout .dash-tile-heading { flex-wrap:wrap; }
+.generation-layout .dash-tile-heading h2 { flex:1 1 180px; }
+.generation-layout .report-filter { gap:5px; }
+.generation-layout .solar-outlook { grid-column:1/-1; }
+.output-values { display:grid; gap:14px; margin-top:18px; }
+.output-values>div { border-top:1px solid var(--border); padding-top:12px; }
+.output-values dt,.output-values .reading-note { color:var(--text2); font-size:.8rem; }
+.output-values dd { margin:0; }
+.output-values dd:not(.reading-note) { font:700 clamp(1.8rem,3.1vw,3.2rem)/1.25 var(--title-face); color:var(--verde); }
+.output-values small { font:600 .85rem var(--sans); }
+.financial-layout .report-scenario { grid-column:2; }
+.financial-layout .report-consolidated { grid-column:1/-1; }
+@media(max-width:1050px){.financial-layout .report-scenario{grid-column:1/-1}.financial-layout .output-summary{grid-column:1/-1}.financial-layout .output-values{grid-template-columns:1fr 1fr}}
+@media(max-width:800px){.generation-layout .history-tile,.generation-layout .output-summary{grid-column:1/-1}.generation-layout .output-values{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){.settings-page label:has(select){align-items:stretch;flex-direction:column;gap:8px}.settings-page label{padding-block:14px}.generation-layout .history-tile{padding:14px}}
+@media(prefers-reduced-motion:no-preference) {
+  .workspace { animation:workspace-enter .2s ease-out; }
+  @keyframes workspace-enter { from { opacity:.78; } to { opacity:1; } }
+}
