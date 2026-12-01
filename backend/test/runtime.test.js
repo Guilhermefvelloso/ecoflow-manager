@@ -8,6 +8,7 @@ const { createEcoflowServer } = require("../server");
 const { readConfig } = require("../config");
 const { createMemoryRepository } = require("../src/repositories/memory-repository");
 const { createPostgresRepository } = require("../src/repositories/postgres-repository");
+const { logStartupFailure } = require("../src/startup-diagnostics");
 
 const environment = { DEVICE_API_KEY: "runtime-device-".padEnd(64, "d"), ADMIN_API_KEY: "runtime-admin-".padEnd(64, "a") };
 const config = readConfig(environment);
@@ -80,6 +81,58 @@ test("adapter PostgreSQL sinaliza 503 seguro nas leituras e na aquisição de co
   }
 });
 
+test("diagnóstico preserva a operação e o erro original mesmo quando o rollback falha", async () => {
+  const logs = [];
+  const rollbackError = Object.assign(new Error("host-interno segredo"), { code: "ECONNRESET" });
+  let discarded;
+  const repository = createPostgresRepository({ async connect() {
+    return {
+      async query(sql) {
+        if (sql === "BEGIN") return;
+        if (sql === "ROLLBACK") throw rollbackError;
+        throw Object.assign(new Error("segredo"), { code: "42501", detail: "credencial privada" });
+      },
+      release(error) { discarded = error; },
+    };
+  } });
+  await assert.rejects(repository.initializeDefaults(config), error => {
+    logStartupFailure({ error: line => logs.push(line) }, "bootstrap", error);
+    return error.statusCode === 503;
+  });
+  assert.equal(discarded, rollbackError);
+  assert.deepEqual(logs, ["[Inicialização] etapa=bootstrap operacao=insert_installation codigo=42501 rollback=ECONNRESET"]);
+});
+
+test("diagnóstico descarta mensagem, campos e códigos desconhecidos de erros externos", () => {
+  const logs = [];
+  const untrusted = Object.assign(new Error("postgresql://credencial-privada"), {
+    code: "TOKEN_SUPER_SECRETO", operation: "credencial-privada", detail: "credencial-privada",
+  });
+  logStartupFailure({ error: line => logs.push(line) }, "bootstrap", untrusted);
+  assert.deepEqual(logs, ["[Inicialização] etapa=bootstrap codigo=UNKNOWN"]);
+});
+
+test("entrypoint do Render identifica a variável inválida sem registrar seu valor", async t => {
+  const base = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...environment, RENDER: "true" };
+  for (const [overrides, diagnostic] of [
+    [{ ALLOWED_ORIGINS: "https://origem-privada.example/" }, "etapa=config variavel=ALLOWED_ORIGINS codigo=CONFIG_INVALID"],
+    [{ ALLOWED_ORIGINS: "https://origem-privada.example", DEFAULT_DEVICE_ID: "00000000-0000-4000-8000-000000000003" },
+      "etapa=config variavel=DEFAULT_DEVICE_ID codigo=CONFIG_RESERVED_ID"],
+    [{ ALLOWED_ORIGINS: "https://origem-privada.example", DATABASE_URL: "postgres://user:senha-privada@localhost/db" },
+      "etapa=setup variavel=DATABASE_SSL codigo=CONFIG_TLS_REQUIRED"],
+  ]) {
+    const child = spawn(process.execPath, [path.resolve(__dirname, "../server.js")], {
+      env: { ...base, ...overrides }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    let output = "";
+    child.stderr.on("data", chunk => { output += chunk; });
+    const [code] = await once(child, "close");
+    assert.equal(code, 1);
+    assert.equal(output.trim(), "[Inicialização] " + diagnostic);
+  }
+});
+
 test("entrypoint termina com erro seguro quando PostgreSQL não responde ao protocolo", { timeout: 15000 }, async t => {
   // Servidor TCP local sem protocolo PostgreSQL: não depende de um banco real.
   const connections = new Set();
@@ -104,6 +157,6 @@ test("entrypoint termina com erro seguro quando PostgreSQL não responde ao prot
   child.stderr.on("data", chunk => { output += chunk; });
   const [code] = await once(child, "exit");
   assert.equal(code, 1);
-  assert.match(output, /Inicialização/);
+  assert.match(output, /etapa=bootstrap operacao=connect codigo=PG_CONNECTION_TIMEOUT/);
   assert.doesNotMatch(output, /private-password|postgresql:\/\/|etapa 2 em/);
 });

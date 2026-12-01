@@ -9,6 +9,7 @@ const { createMonitoring } = require("./src/services/monitoring");
 const { createWeatherClient } = require("./src/services/weather-client");
 const { registerApiRoutes } = require("./src/routes/api");
 const { asyncRoute, httpError, errorHandler } = require("./src/middlewares/errors");
+const { logStartupFailure } = require("./src/startup-diagnostics");
 
 // Importar não abre portas, consulta APIs ou inicia timers. Memória somente por
 // injeção explícita nos testes; a execução normal exige PostgreSQL.
@@ -94,15 +95,24 @@ function createEcoflowServer({ config = readConfig(), repository,
 
 async function main() {
   let runtime;
+  let stage = "environment";
   try {
     loadEnvironment();
+    stage = "config";
     const config = readConfig();
+    stage = "setup";
     runtime = createEcoflowServer({ config });
+    stage = "bootstrap";
     await runtime.initialize();
+    stage = "listen";
     await new Promise((resolve, reject) => {
       runtime.server.once("error", reject);
-      runtime.server.listen(config.port, config.host, resolve);
+      runtime.server.listen({ port: config.port, host: config.host }, () => {
+        runtime.server.off("error", reject);
+        resolve();
+      });
     });
+    stage = "background_tasks";
     runtime.startBackgroundTasks();
     console.log("EcoFlow Manager 4.0 em escuta na porta " + config.port);
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => {
@@ -111,9 +121,8 @@ async function main() {
         process.exitCode = 1;
       });
     });
-  } catch {
-    // Erros de pg podem conter host, usuário ou URL: nunca imprimir o objeto.
-    console.error("[Inicialização] Verifique a configuração, a conexão PostgreSQL e as migrations.");
+  } catch (error) {
+    logStartupFailure(console, stage, error);
     if (runtime) await runtime.close().catch(() => {});
     process.exitCode = 1;
   }

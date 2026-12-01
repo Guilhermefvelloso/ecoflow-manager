@@ -1,21 +1,24 @@
 const { Pool } = require("pg");
 const { neonTarget } = require("./neon");
+const { StartupConfigError } = require("../startup-diagnostics");
 
 function createDatabasePool(config) {
-  if (!config.databaseUrl) throw new Error("DATABASE_URL é obrigatória para persistência PostgreSQL.");
+  if (!config.databaseUrl) throw new StartupConfigError("DATABASE_URL", "DATABASE_URL é obrigatória para persistência PostgreSQL.", "CONFIG_REQUIRED");
   let url;
   try { url = new URL(config.databaseUrl); }
-  catch { throw new Error("DATABASE_URL inválida."); }
-  if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new Error("DATABASE_URL deve usar PostgreSQL.");
+  catch { throw new StartupConfigError("DATABASE_URL", "DATABASE_URL inválida."); }
+  if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new StartupConfigError("DATABASE_URL", "DATABASE_URL deve usar PostgreSQL.");
   let connection = { connectionString: config.databaseUrl };
   const neon = config.onRender || url.hostname.endsWith(".neon.tech");
   if (neon) {
-    if (!config.databaseSsl) throw new Error("Neon exige DATABASE_SSL=true.");
+    if (!config.databaseSsl) throw new StartupConfigError("DATABASE_SSL", "Neon exige DATABASE_SSL=true.", "CONFIG_TLS_REQUIRED");
     connection = neonTarget(url);
   } else {
     // Preserva as opções locais existentes, exceto as que substituem a política TLS.
     for (const key of ["ssl", "sslmode", "sslcert", "sslkey", "sslrootcert", "sslnegotiation", "uselibpqcompat", "channel_binding"]) {
-      if (url.searchParams.has(key)) throw new Error("Configure TLS via DATABASE_SSL/DATABASE_CA, sem parâmetros SSL na URL.");
+      if (url.searchParams.has(key)) {
+        throw new StartupConfigError("DATABASE_URL", "Configure TLS via DATABASE_SSL/DATABASE_CA, sem parâmetros SSL na URL.", "CONFIG_DATABASE_OPTIONS");
+      }
     }
   }
   const pooled = neon && connection.host.split(".")[0].endsWith("-pooler");

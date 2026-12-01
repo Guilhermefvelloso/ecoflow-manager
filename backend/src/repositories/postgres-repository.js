@@ -1,19 +1,20 @@
 const { randomUUID } = require("node:crypto");
+const { BootstrapError } = require("../startup-diagnostics");
 const { mapRow, pagination, sourceValue, sameMeasurement, measurementInput, defaultRecords, repositoryError, validateTelemetryAlerts } = require("./shared");
 
 function createPostgresRepository(pool) {
   async function connect() {
     try { return await pool.connect(); }
-    catch { throw repositoryError(503, "Persistência indisponível. Tente novamente."); }
+    catch (error) { throw repositoryError(503, "Persistência indisponível. Tente novamente.", error); }
   }
   async function query(sql, values = [], client = pool) {
     try { return await client.query(sql, values); }
     catch (error) {
-      if (error.code === "23505") throw repositoryError(409, "Registro já existente.");
+      if (error.code === "23505") throw repositoryError(409, "Registro já existente.", error);
       if (["23503", "23514", "23502", "22P02", "22003", "22007", "22008", "22001"].includes(error.code)) {
-        throw repositoryError(400, "Registro inválido ou relacionamento incompatível.");
+        throw repositoryError(400, "Registro inválido ou relacionamento incompatível.", error);
       }
-      throw repositoryError(503, "Persistência indisponível. Tente novamente.");
+      throw repositoryError(503, "Persistência indisponível. Tente novamente.", error);
     }
   }
   const one = async (sql, values, client) => mapRow((await query(sql, values, client)).rows[0]);
@@ -60,25 +61,45 @@ function createPostgresRepository(pool) {
 
   const repository = {
     async initializeDefaults(options) {
-      const records = defaultRecords(options);
-      const client = await connect();
+      let operation = "default_records";
+      let client;
+      let discard;
       try {
+        const records = defaultRecords(options);
+        operation = "connect";
+        client = await connect();
+        operation = "begin";
         await client.query("BEGIN");
+        operation = "insert_installation";
         await insertInstallation(records.installation, client, true);
+        operation = "insert_device";
         await insertDevice(records.device, client, true);
+        operation = "insert_demo_device";
         await insertDevice(records.demoDevice, client, true);
+        operation = "read_device";
         const device = await one("SELECT * FROM devices WHERE id = $1 FOR UPDATE", [records.device.id], client);
+        if (device?.installationId !== options.installationId || device.source !== "real") {
+          throw Object.assign(repositoryError(409, "Dispositivo padrão incompatível."), { code: "BOOTSTRAP_DEVICE_CONFLICT" });
+        }
+        operation = "read_demo_device";
         const demo = await one("SELECT * FROM devices WHERE id = $1", [records.demoDevice.id], client);
-        if (device.installationId !== options.installationId || device.source !== "real"
-            || demo.installationId !== options.installationId || demo.source !== "simulated") {
-          throw repositoryError(409, "Dispositivos padrão pertencem a outra instalação ou origem.");
+        if (demo?.installationId !== options.installationId || demo.source !== "simulated") {
+          throw Object.assign(repositoryError(409, "Dispositivo de simulação incompatível."), { code: "BOOTSTRAP_DEMO_CONFLICT" });
         }
         // Rotação da chave de bootstrap atualiza somente o dispositivo real padrão.
+        operation = "update_device_credential";
         await query("UPDATE devices SET credential_hash = $1 WHERE id = $2", [records.device.credentialHash, records.device.id], client);
+        operation = "commit";
         await client.query("COMMIT");
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
-      finally { client.release(); }
-      return records;
+        return records;
+      } catch (error) {
+        let rollbackError;
+        if (client) {
+          try { await client.query("ROLLBACK"); }
+          catch (failure) { rollbackError = discard = failure; }
+        }
+        throw new BootstrapError(operation, error, rollbackError);
+      } finally { client?.release(discard); }
     },
     getInstallation: id => one("SELECT * FROM installations WHERE id = $1", [id]),
     listInstallations: () => many("SELECT * FROM installations ORDER BY created_at, id", []),

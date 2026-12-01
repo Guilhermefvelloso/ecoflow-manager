@@ -1,4 +1,6 @@
 const path = require("node:path");
+const { StartupConfigError } = require("../startup-diagnostics");
+const { DEFAULT_DEMO_DEVICE_ID } = require("../repositories/shared");
 
 function loadEnvironment() {
   if (process.env.RENDER === "true") return;
@@ -14,16 +16,17 @@ function readConfig(env = process.env) {
   const keys = ["DEVICE_API_KEY", "ADMIN_API_KEY"];
   for (const name of keys) {
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env[name] || "")) {
-      throw new Error(`${name} deve conter entre 32 e 256 caracteres (letras, números, _ ou -).`);
+      throw new StartupConfigError(name, `${name} deve conter entre 32 e 256 caracteres (letras, números, _ ou -).`,
+        env[name] ? "CONFIG_INVALID" : "CONFIG_REQUIRED");
     }
   }
   if (env.DEVICE_API_KEY === env.ADMIN_API_KEY) {
-    throw new Error("DEVICE_API_KEY e ADMIN_API_KEY devem ser diferentes.");
+    throw new StartupConfigError("DEVICE_API_KEY,ADMIN_API_KEY", "DEVICE_API_KEY e ADMIN_API_KEY devem ser diferentes.", "CONFIG_DUPLICATE");
   }
 
   const port = Number(env.PORT || 3001);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("PORT deve ser um inteiro entre 1 e 65535.");
+    throw new StartupConfigError("PORT", "PORT deve ser um inteiro entre 1 e 65535.");
   }
   const render = env.RENDER === "true";
   const allowedOrigins = (env.ALLOWED_ORIGINS ?? (render ? "" : "http://localhost:5500,http://127.0.0.1:5500"))
@@ -35,23 +38,32 @@ function readConfig(env = process.env) {
         || (render && url.protocol !== "https:");
     } catch { return true; }
   })) {
-    throw new Error("ALLOWED_ORIGINS deve listar origens HTTP/HTTPS exatas, sem caminhos ou curingas.");
+    throw new StartupConfigError("ALLOWED_ORIGINS", "ALLOWED_ORIGINS deve listar origens exatas, sem caminhos ou curingas.",
+      allowedOrigins.length ? "CONFIG_INVALID" : "CONFIG_REQUIRED");
   }
   const installationId = env.DEFAULT_INSTALLATION_ID || "00000000-0000-4000-8000-000000000001";
   const deviceId = env.DEFAULT_DEVICE_ID || "00000000-0000-4000-8000-000000000002";
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuid.test(installationId) || !uuid.test(deviceId)) throw new Error("IDs padrão devem ser UUIDs válidos.");
+  if (!uuid.test(installationId)) throw new StartupConfigError("DEFAULT_INSTALLATION_ID", "ID da instalação deve ser um UUID válido.");
+  if (!uuid.test(deviceId)) throw new StartupConfigError("DEFAULT_DEVICE_ID", "ID do dispositivo deve ser um UUID válido.");
+  if (deviceId.toLowerCase() === DEFAULT_DEMO_DEVICE_ID) {
+    throw new StartupConfigError("DEFAULT_DEVICE_ID", "ID do dispositivo é reservado ao simulador.", "CONFIG_RESERVED_ID");
+  }
   const defaultSource = env.DEFAULT_SOURCE || "real";
-  if (!["real", "simulated"].includes(defaultSource)) throw new Error("DEFAULT_SOURCE deve ser real ou simulated.");
+  if (!["real", "simulated"].includes(defaultSource)) throw new StartupConfigError("DEFAULT_SOURCE", "DEFAULT_SOURCE deve ser real ou simulated.");
   const databaseUrl = env.DATABASE_URL || "";
   if (databaseUrl) {
     let url;
-    try { url = new URL(databaseUrl); } catch { throw new Error("DATABASE_URL inválida."); }
-    if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new Error("DATABASE_URL deve usar PostgreSQL.");
+    try { url = new URL(databaseUrl); } catch { throw new StartupConfigError("DATABASE_URL", "DATABASE_URL inválida."); }
+    if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new StartupConfigError("DATABASE_URL", "DATABASE_URL deve usar PostgreSQL.");
   }
-  if (env.DATABASE_SSL && !["true", "false"].includes(env.DATABASE_SSL)) throw new Error("DATABASE_SSL deve ser true ou false.");
+  if (env.DATABASE_SSL && !["true", "false"].includes(env.DATABASE_SSL)) {
+    throw new StartupConfigError("DATABASE_SSL", "DATABASE_SSL deve ser true ou false.");
+  }
   const databasePoolMax = Number(env.DATABASE_POOL_MAX || 10);
-  if (!Number.isInteger(databasePoolMax) || databasePoolMax < 1 || databasePoolMax > 50) throw new Error("DATABASE_POOL_MAX deve estar entre 1 e 50.");
+  if (!Number.isInteger(databasePoolMax) || databasePoolMax < 1 || databasePoolMax > 50) {
+    throw new StartupConfigError("DATABASE_POOL_MAX", "DATABASE_POOL_MAX deve estar entre 1 e 50.");
+  }
   return Object.freeze({
     port,
     host: render ? "0.0.0.0" : undefined,

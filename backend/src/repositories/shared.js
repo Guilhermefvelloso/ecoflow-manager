@@ -4,8 +4,8 @@ const DEFAULT_DEMO_DEVICE_ID = "00000000-0000-4000-8000-000000000003";
 const SOURCES = ["real", "simulated", "estimated"];
 const NUMBERS = new Set(["latitude", "longitude", "installedPowerW", "tariffPerKwh", "investment", "voltageV", "currentA", "powerW", "temperatureC", "sequence"]);
 
-function repositoryError(statusCode, message) {
-  return Object.assign(new Error(message), { statusCode });
+function repositoryError(statusCode, message, cause) {
+  return Object.assign(new Error(message, { cause }), { statusCode });
 }
 
 function mapRow(row) {
