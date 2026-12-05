@@ -189,13 +189,23 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
   try {
     await control.query('CREATE SCHEMA "' + schema + '"');
     pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 2 });
-    assert.deepEqual(await migrate(pool), ["001_initial_schema.sql", "002_solar_estimates.sql"]);
-    assert.deepEqual(await migrate(pool), []);
+    const previousMigrations = await fs.mkdtemp(path.join(os.tmpdir(), "ecoflow-weather-migration-"));
+    t.after(() => fs.rm(previousMigrations, { recursive: true, force: true }));
+    const existingMigrations = ["001_initial_schema.sql", "002_solar_estimates.sql"];
+    await Promise.all(existingMigrations.map(name => fs.copyFile(path.join(__dirname, "../migrations", name),
+      path.join(previousMigrations, name))));
+    assert.deepEqual(await migrate(pool, { directory: previousMigrations }), existingMigrations);
     repository = createPostgresRepository(pool);
     await repositoryContract(t, repository);
     const solar = { endAt: "2026-11-16T12:00:00.000Z", kind: "forecast", generatedAt: "2026-11-16T08:00:00.000Z",
       powerW: 850, irradiance: 1000, assumptions: { source: "estimated", version: 1 } };
     await repository.saveSolar(defaults.installationId, [solar]);
+    assert.deepEqual(await migrate(pool), ["003_weather_cache.sql"]);
+    assert.deepEqual(await migrate(pool), []);
+    assert.deepEqual(await repository.latestSolar(defaults.installationId), [solar]);
+    const retryAt = new Date(Date.now() + 3600000).toISOString();
+    await repository.saveWeatherBackoff("api.open-meteo.com", retryAt);
+    await repository.saveWeatherBackoff("api.open-meteo.com", new Date().toISOString());
     await Promise.all([repository.saveSolar(defaults.installationId, [solar]), repository.saveSolar(defaults.installationId,
       [{ ...solar, generatedAt:"2026-11-16T07:30:00.000Z", powerW: 0 }])]);
     await assert.rejects(pool.query("DELETE FROM installations WHERE id = $1", [defaults.installationId]), { code: "23503" });
@@ -204,6 +214,7 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     await repository.close();
     pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 1 });
     repository = createPostgresRepository(pool);
+    assert.equal((await repository.loadWeatherBackoff("api.open-meteo.com")).retryAt, retryAt);
     assert.equal((await repository.listMeasurements(defaults.installationId, { source: "real" })).length, 3);
     assert.equal((await repository.latestMeasurements(defaults.installationId, "real"))[0].powerW, 203);
     assert.equal((await repository.listDevices(defaults.installationId)).length, 3);
@@ -219,9 +230,17 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     await t.test("API HTTP grava telemetria e manutenção e recupera após reinício", async apiTest => {
       const config = readConfig({ DEVICE_API_KEY: defaults.deviceApiKey,
         ADMIN_API_KEY: "postgres-http-admin-tests-only".padEnd(64, "a") });
+      let unavailable = false;
+      let temperature = 24;
+      let weatherCalls = 0;
       const createRuntime = async () => {
         const runtime = createEcoflowServer({ config, repository, logger: { error() {} }, weatherClient: {
-          async getWeather() { return { clima: null, previsao: [] }; },
+          async getWeather() {
+            weatherCalls++;
+            if (unavailable) throw new Error("Open-Meteo indisponível.");
+            return { clima: { temperatura: temperature },
+              previsao: Array.from({ length: 7 }, (_, day) => ({ data: `${day + 1}/12` })) };
+          },
         } });
         await runtime.initialize();
         await new Promise(resolve => runtime.server.listen(0, "127.0.0.1", resolve));
@@ -230,6 +249,13 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
       let service = await createRuntime();
       try {
         assert.equal((await fetch(service.base + "/api/health")).status, 200);
+        const initialClimate = await (await fetch(service.base + "/api/clima")).json();
+        assert.equal(initialClimate.temperatura, 24);
+        assert.equal(initialClimate.meteorologia.stale, false);
+        const forecast = await fetch(service.base + "/api/previsao");
+        assert.equal(forecast.headers.get("X-Weather-Stale"), "false");
+        assert.equal((await forecast.json()).length, 7);
+        assert.equal(weatherCalls, 1);
         const response = await fetch(service.base + "/api/dados", { method: "POST",
           headers: { "Content-Type": "application/json", "x-api-key": defaults.deviceApiKey },
           body: JSON.stringify({ tensao: 40, corrente: 5, potencia: 200, temperatura: 35 }) });
@@ -267,9 +293,32 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         });
         const retainedHistory = await simulatedHistory();
         await service.runtime.close();
-        pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 1 });
+        pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 2 });
         repository = createPostgresRepository(pool);
+        await pool.query("UPDATE weather_snapshots SET fetched_at=now() - interval '11 minutes'");
+        unavailable = true;
         service = await createRuntime();
+        const stale = await (await fetch(service.base + "/api/clima")).json();
+        assert.equal(stale.temperatura, 24);
+        assert.equal(stale.meteorologia.stale, true);
+        assert.equal(weatherCalls, 2);
+        const staleForecast = await fetch(service.base + "/api/previsao");
+        assert.equal(staleForecast.headers.get("X-Weather-Stale"), "true");
+        assert.equal((await staleForecast.json()).length, 7);
+        unavailable = false;
+        temperature = 26;
+        apiTest.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() + 32000 });
+        service.runtime.startBackgroundTasks();
+        apiTest.mock.timers.tick(5000);
+        for (let tries = 0; tries < 40; tries++) {
+          if ((await pool.query("SELECT climate->>'temperatura' AS temperature FROM weather_snapshots")).rows[0].temperature === "26") break;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        const recovered = await (await fetch(service.base + "/api/clima")).json();
+        assert.equal(recovered.temperatura, 26);
+        assert.equal(recovered.meteorologia.stale, false);
+        assert.equal(weatherCalls, 3);
+        apiTest.mock.timers.reset();
         assert.deepEqual(await simulatedHistory(), retainedHistory);
         assert.equal((await (await fetch(service.base + "/api/dados")).json()).potencia, 200);
         const history = await (await fetch(service.base + "/api/medicoes")).json();

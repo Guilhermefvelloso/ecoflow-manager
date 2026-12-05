@@ -187,7 +187,7 @@
         element("previous-note").textContent = "Estimativa histórica · "+data.previousMonth.split("-").reverse().join("/");
         element("model-ratio").textContent = number(Number.isFinite(model.ratio) ? model.ratio*100 : null,1)+"%";
         element("model-ratio-bar").style.width = Number.isFinite(model.ratio) ? Math.min(100,Math.max(0,model.ratio*100))+"%" : "0";
-        element("forecast-now").textContent = number(data.current?.powerW,0)+" W";
+        element("forecast-now").textContent = number(data.stale ? null : data.current?.powerW,0)+" W";
         element("forecast-savings").textContent = "R$ "+number(day.savings);
         const issued = data.generatedAt ? new Date(data.generatedAt).toLocaleString("pt-BR",{timeZone:data.timezone}) : "indisponível";
         element("forecast-issued").textContent = "Base de " + issued;

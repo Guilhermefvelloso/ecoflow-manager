@@ -8,7 +8,9 @@
         cached=result; refreshed=Date.now(); return result;
       }).finally(()=>{pending=null;});
     }
-    return pending || cached;
+    const result = await (pending || cached);
+    if (!result.stale && Date.now() - Date.parse(result.generatedAt) >= 3600000) return { ...result, stale: true };
+    return result;
   }
   window.EcoFlowSolar={load};
   const fmt=(v,n=2)=>Number.isFinite(v)?v.toLocaleString("pt-BR",{maximumFractionDigits:n}):"—";

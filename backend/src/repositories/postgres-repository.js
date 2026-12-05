@@ -181,7 +181,30 @@ function createPostgresRepository(pool) {
     },
     latestSolar(id) {
       return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates WHERE installation_id=$1
-        AND generated_at=(SELECT max(generated_at) FROM solar_estimates WHERE installation_id=$1) ORDER BY end_at`,[id]);
+        AND generated_at=(SELECT coalesce(max(generated_at) FILTER (WHERE kind='forecast'), max(generated_at))
+                          FROM solar_estimates WHERE installation_id=$1) ORDER BY end_at`,[id]);
+    },
+    solarHistory(id, assumptions, from) {
+      return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates
+        WHERE installation_id=$1 AND kind='historical' AND end_at>$3 AND assumptions @> $2::jsonb ORDER BY end_at`,
+      [id, JSON.stringify(assumptions), from]);
+    },
+    loadWeather(id, locationKey) {
+      return one("SELECT fetched_at,climate,forecast FROM weather_snapshots WHERE installation_id=$1 AND location_key=$2", [id, locationKey]);
+    },
+    saveWeather(id, locationKey, snapshot) {
+      return query(`INSERT INTO weather_snapshots (installation_id, location_key, fetched_at, climate, forecast)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT (installation_id) DO UPDATE SET location_key=excluded.location_key,
+        fetched_at=excluded.fetched_at,climate=excluded.climate,forecast=excluded.forecast
+        WHERE weather_snapshots.fetched_at < excluded.fetched_at`,
+      [id, locationKey, snapshot.fetchedAt, JSON.stringify(snapshot.climate), JSON.stringify(snapshot.forecast)]);
+    },
+    loadWeatherBackoff(host) {
+      return one("SELECT retry_at FROM weather_provider_backoff WHERE host=$1 AND retry_at>now()", [host]);
+    },
+    saveWeatherBackoff(host, retryAt) {
+      return query(`INSERT INTO weather_provider_backoff(host,retry_at) VALUES ($1,$2)
+        ON CONFLICT (host) DO UPDATE SET retry_at=greatest(weather_provider_backoff.retry_at,excluded.retry_at)`, [host, retryAt]);
     },
     updateMaintenance(id,input) {
       return one(`UPDATE maintenances SET description=$3,performed_at=$4,device_id=$5 WHERE id=$1 AND installation_id=$2 RETURNING id, installation_id, device_id, description, performed_at::text, created_at`,[id,input.installationId,input.description,input.performedAt,input.deviceId]);

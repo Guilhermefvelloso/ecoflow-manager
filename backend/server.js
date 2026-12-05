@@ -14,12 +14,13 @@ const { logStartupFailure } = require("./src/startup-diagnostics");
 // Importar não abre portas, consulta APIs ou inicia timers. Memória somente por
 // injeção explícita nos testes; a execução normal exige PostgreSQL.
 function createEcoflowServer({ config = readConfig(), repository,
-  weatherClient = createWeatherClient(), logger = console } = {}) {
+  weatherClient, logger = console } = {}) {
   if (!repository) {
     const pool = createDatabasePool(config);
     pool.on("error", () => logger.error("[PostgreSQL] Conexão ociosa interrompida."));
     repository = createPostgresRepository(pool);
   }
+  weatherClient ??= createWeatherClient({ repository, logger });
   const app = express();
   const server = http.createServer(app);
   const originAllowed = origin => !origin || config.allowedOrigins.includes(origin);
@@ -43,7 +44,8 @@ function createEcoflowServer({ config = readConfig(), repository,
     next();
   });
   app.use(cors({ origin: config.allowedOrigins, methods: ["GET", "POST", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "X-API-Key", "X-Admin-Key"] }));
+    allowedHeaders: ["Content-Type", "X-API-Key", "X-Admin-Key"],
+    exposedHeaders: ["X-Weather-Stale", "X-Weather-Fetched-At"] }));
   app.use((req, res, next) => ready ? next() : next(httpError(503, "Persistência indisponível. Tente novamente.")));
   app.get("/healthz", (req, res) => res.json({ status: "ok" }));
   app.get("/api/health", asyncRoute(async (req, res) => {

@@ -65,7 +65,7 @@ test("Open-Meteo usa GTI com orientação cadastrada e compartilha consultas da 
   assert.equal(a[0].powerW, b[0].powerW);
 });
 
-test("consulta simultânea, reinício e falha externa preservam a série meteorológica separada", async () => {
+test("consulta simultânea, reinício e falha externa preservam a série meteorológica separada", async t => {
   const { createMonitoring } = require("../src/services/monitoring");
   const { createMemoryRepository } = require("../src/repositories/memory-repository");
   const { readConfig } = require("../config");
@@ -87,8 +87,7 @@ test("consulta simultânea, reinício e falha externa preservam a série meteoro
   assert.equal((await query(monitoring(provider))).current.powerW, 0);
   assert.equal(calls, 1);
   const stored = await repository.latestSolar(config.installationId);
-  stored[0].generatedAt = new Date(Date.now() - 2*HOUR).toISOString();
-  await repository.saveSolar(config.installationId, stored);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * HOUR });
   const down = monitoring({ getSolar() { throw Error("offline"); } });
   const stale = await query(down);
   assert.equal(stale.stale, true);
@@ -97,4 +96,51 @@ test("consulta simultânea, reinício e falha externa preservam a série meteoro
   assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"simulated"}), []);
   repository.saveSolar = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
   await assert.rejects(query(monitoring(provider)), {statusCode:503});
+});
+
+test("renovação solar usa janela curta e corrige apenas lacunas no mês anterior", async t => {
+  const { createMonitoring } = require("../src/services/monitoring");
+  const { createMemoryRepository } = require("../src/repositories/memory-repository");
+  const { readConfig } = require("../config");
+  const { DEFAULT_DEMO_DEVICE_ID } = require("../src/repositories/shared");
+  const config = readConfig({ DEVICE_API_KEY: "device".padEnd(64,"a"), ADMIN_API_KEY: "admin".padEnd(64,"b") });
+  const repository = createMemoryRepository();
+  await repository.initializeDefaults(config);
+  const installation = await repository.getInstallation(config.installationId);
+  const now = Date.parse("2026-12-05T15:30:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { first } = bounds(installation.timezone, now);
+  const november = first("2026-11-01"), december = first("2026-12-01");
+  const gap = november + 24 * HOUR;
+  const rows = Array.from({ length: 720 }, (_, i) => ({
+    endAt: new Date(november + (i + 1) * HOUR).toISOString(), kind: "historical",
+    generatedAt: new Date(now - 2 * HOUR).toISOString(), powerW: 850, irradiance: 1000, assumptions: model(installation),
+  }));
+  const oldForecast = { ...rows.at(-1), kind: "forecast", endAt: new Date(now + HOUR / 2).toISOString() };
+  await repository.saveSolar(config.installationId, [...rows.filter(row => Date.parse(row.endAt) !== gap), oldForecast]);
+  const calls = [];
+  const weatherClient = {
+    async getSolar(_, days) {
+      calls.push(["recent", days]);
+      return [{ ...oldForecast, endAt: new Date(Date.now() + HOUR / 2).toISOString(), generatedAt: new Date().toISOString() }];
+    },
+    async getSolarHistory(_, from, to) {
+      calls.push(["history", from, to]);
+      return [{ ...rows[23], generatedAt: new Date(Date.now() + 1).toISOString() }];
+    },
+  };
+  const start = () => createMonitoring({ repository, config, weatherClient, publish() {}, logger: { error() {} } });
+  const firstRead = await start().solar(config.installationId);
+  assert.deepEqual(calls, [["recent", 2], ["history", gap, gap]]);
+  assert.ok(Math.abs(firstRead.monthlyKWh - 612) < 1e-8);
+  assert.equal(firstRead.generatedAt, new Date(now).toISOString());
+  assert.equal((await repository.latestSolar(config.installationId))[0].kind, "forecast");
+  t.mock.timers.setTime(now + 2 * HOUR);
+  const second = await start().solar(config.installationId);
+  assert.deepEqual(calls.at(-1), ["recent", 2]);
+  assert.equal(calls.length, 3);
+  assert.ok(Math.abs(second.monthlyKWh - 612) < 1e-8);
+  const history = await repository.solarHistory(config.installationId, model(installation), new Date(november).toISOString());
+  assert.equal(history.filter(row => Date.parse(row.endAt) <= december).length, 720);
+  assert.deepEqual(await repository.listMeasurements(config.installationId, { deviceId: DEFAULT_DEMO_DEVICE_ID }), []);
 });

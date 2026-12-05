@@ -12,7 +12,7 @@ const environment = { DEVICE_API_KEY: deviceKey, ADMIN_API_KEY: adminKey };
 const reading = { tensao: 40, corrente: 5, potencia: 200, temperatura: 35.5 };
 const weatherFor = local => ({
   clima: { cidade: local.cidade, temperatura: 25, nebulosidade: 15, fator_geracao: 1, descricao: "Céu limpo", icone: "01d" },
-  previsao: [{ dia: "Ter", data: "17/11", geracao_est: 14 }],
+  previsao: Array.from({ length: 7 }, (_, i) => ({ dia: "Ter", data: `${17 + i}/11`, geracao_est: 14 })),
 });
 
 async function start(t, overrides = {}) {

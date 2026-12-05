@@ -92,6 +92,37 @@ test("Render exige origem HTTPS, respeita PORT e fica ocioso após bootstrap", a
   assert.equal(getWeather.mock.callCount(), 1);
 });
 
+test("snapshot de telemetria retorna o clima persistido sem aguardar Open-Meteo", async t => {
+  const config = readConfig({ DEVICE_API_KEY: "d".repeat(64), ADMIN_API_KEY: "a".repeat(64),
+    RENDER: "true", ALLOWED_ORIGINS: "https://site.example" });
+  const repository = createMemoryRepository();
+  const response = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const runtime = createEcoflowServer({ config, repository, logger: { error() {} }, weatherClient: {
+    getWeather() {
+      started.resolve();
+      return response.promise;
+    },
+  } });
+  t.after(async () => {
+    response.resolve({ clima: null, previsao: [] });
+    await runtime.close();
+  });
+  await runtime.initialize();
+  const site = await repository.getInstallation(config.installationId);
+  await repository.saveWeather(site.id, JSON.stringify([site.latitude, site.longitude, site.timezone, site.name]), {
+    fetchedAt: new Date(Date.now() - 660000).toISOString(), climate: { temperatura: 23 },
+    forecast: Array.from({ length: 7 }, () => ({})),
+  });
+  await new Promise(resolve => runtime.server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + runtime.server.address().port;
+  const snapshot = await fetch(url + "/api/dados", { signal: AbortSignal.timeout(2000) }).then(res => res.json());
+  await started.promise;
+  assert.equal(snapshot.clima.temperatura, 23);
+  assert.equal(snapshot.meteorologia.stale, true);
+  assert.equal(snapshot.potencia, null);
+});
+
 test("build Vercel aceita só origem HTTPS e entrega cliente comum às sete telas", async t => {
   for (const value of [undefined, "http://api.example", "https://user:secret@api.example", "https://api.example/",
     "https://api.example?token=test", "https://api.example/path", "https://*.example"]) {

@@ -8,6 +8,8 @@ function createMemoryRepository() {
   const measurements = new Map();
   const alerts = new Map();
   const solar = new Map();
+  const weatherSnapshots = new Map();
+  const weatherBackoff = new Map();
   const maintenances = new Map();
   const copy = value => value == null ? null : structuredClone(value);
   const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -158,8 +160,37 @@ function createMemoryRepository() {
       const rows=[...measurements.values()].filter(r=>r.installationId===site && r.deviceId===device && r.source===source && Date.parse(r.measuredAt)<=upper && Date.parse(r.measuredAt)>=from-300000).sort((a,b)=>Date.parse(a.measuredAt)-Date.parse(b.measuredAt));
       return require("../services/solar").integrate(rows,from,to);
     },
-    async saveSolar(id,rows) { if(rows.length) solar.set(id,copy(rows)); },
-    async latestSolar(id) { return copy(solar.get(id) || []); },
+    async saveSolar(id, rows) {
+      const entries = solar.get(id) ?? new Map();
+      for (const row of rows) {
+        const key = row.kind + "/" + row.endAt;
+        if (!(entries.get(key)?.generatedAt >= row.generatedAt)) entries.set(key, copy(row));
+      }
+      solar.set(id, entries);
+    },
+    async latestSolar(id) {
+      const rows = [...(solar.get(id)?.values() ?? [])];
+      const forecasts = rows.filter(row => row.kind === "forecast");
+      const latest = (forecasts.length ? forecasts : rows).reduce((time, row) => row.generatedAt > time ? row.generatedAt : time, "");
+      return copy(rows.filter(row => row.generatedAt === latest).sort((a, b) => a.endAt.localeCompare(b.endAt)));
+    },
+    async solarHistory(id, assumptions, from) {
+      return copy([...(solar.get(id)?.values() ?? [])].filter(row => row.kind === "historical" && row.endAt > from &&
+        Object.entries(assumptions).every(([key, value]) => row.assumptions[key] === value)));
+    },
+    async loadWeather(id, locationKey) {
+      const entry = weatherSnapshots.get(id);
+      return entry?.locationKey === locationKey ? copy(entry) : null;
+    },
+    async saveWeather(id, locationKey, snapshot) {
+      if (!(weatherSnapshots.get(id)?.fetchedAt >= snapshot.fetchedAt)) {
+        weatherSnapshots.set(id, { locationKey, ...copy(snapshot) });
+      }
+    },
+    async loadWeatherBackoff(host) { return copy(weatherBackoff.get(host)); },
+    async saveWeatherBackoff(host, retryAt) {
+      if (!(weatherBackoff.get(host)?.retryAt >= retryAt)) weatherBackoff.set(host, { retryAt });
+    },
     async updateMaintenance(id,input) {
       const item=maintenances.get(id);
       if (!item || item.installationId !== input.installationId) return null;

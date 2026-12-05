@@ -35,7 +35,7 @@ test("mapeia clima e previsão preservando campos e datas retornadas pelo proved
   });
   assert.equal(result.previsao.length, 7);
   assert.deepEqual(result.previsao[0], {
-    dia: "Ter", data: "17/11", temp_max: 30, temp_min: 20, descricao: "Nublado", icone: "04d",
+    dia: "Ter", data: "17/11", date_iso: "2026-11-17", temp_max: 30, temp_min: 20, descricao: "Nublado", icone: "04d",
     nebulosidade: 90, fator_geracao: 0.25, geracao_est: null, chuva: 1.3,
   });
   assert.deepEqual(result.previsao.map((day) => day.fator_geracao), [0.25, 0.5, 0.7, 0.85, 1, 1, 1]);
@@ -87,10 +87,11 @@ test("consultas concorrentes não compartilham cidade nem objetos de resultado",
   }) });
   const first = client.getWeather(location);
   const second = client.getWeather({ lat: 1, lon: 2, cidade: "Outra cidade" });
-  pending.get("1")(forecast());
-  const secondResult = await second;
+  assert.equal(pending.has("1"), false);
   pending.get(String(location.lat))(forecast());
   const firstResult = await first;
+  pending.get("1")(forecast());
+  const secondResult = await second;
   secondResult.previsao[0].temp_max = 99;
   assert.equal(firstResult.clima.cidade, "Paracambi");
   assert.equal(secondResult.clima.cidade, "Outra cidade");
@@ -141,7 +142,7 @@ test("normaliza erros externos sem expor detalhes internos", async () => {
   }
 });
 
-function mockTransport(t, { statusCode = 200, body, error, hang = false }) {
+function mockTransport(t, { statusCode = 200, body, error, hang = false, headers = {} }) {
   let destroyed = false;
   t.mock.method(https, "get", (url, onResponse) => {
     const request = new EventEmitter();
@@ -151,6 +152,7 @@ function mockTransport(t, { statusCode = 200, body, error, hang = false }) {
       if (hang) return;
       const response = new EventEmitter();
       response.statusCode = statusCode;
+      response.headers = headers;
       response.resume = () => {};
       onResponse(response);
       response.emit("data", Buffer.from(body ?? JSON.stringify(forecast())));
@@ -160,6 +162,46 @@ function mockTransport(t, { statusCode = 200, body, error, hang = false }) {
   });
   return { isDestroyed: () => destroyed };
 }
+
+test("Retry-After em data HTTP sobrevive a outro cliente com o mesmo repositório", async t => {
+  const { createMemoryRepository } = require("../src/repositories/memory-repository");
+  const at = Date.parse("2026-12-05T20:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+  const repository = createMemoryRepository();
+  const events = [];
+  const fake = mockTransport(t, { statusCode: 429, headers: { "retry-after": new Date(at + 90000).toUTCString() } });
+  const client = createWeatherClient({ repository, logger: { error: event => events.push(JSON.parse(event)) } });
+  await assert.rejects(client.getWeather(location), { statusCode: 502, retryAfter: 90 });
+  assert.equal(fake.isDestroyed(), true);
+  assert.deepEqual(events.map(({ operation, category, status, retryAfter }) => ({ operation, category, status, retryAfter })),
+    [{ operation: "weather", category: "rate_limit", status: 429, retryAfter: 90 }]);
+  let calls = 0;
+  const restarted = createWeatherClient({ repository, requestJson: async () => { calls++; return forecast(); } });
+  await assert.rejects(restarted.getWeather(location), { category: "backoff", retryAfter: 90 });
+  assert.equal(calls, 0);
+  t.mock.timers.setTime(at + 91000);
+  assert.equal((await restarted.getWeather(location)).previsao.length, 7);
+  assert.equal(calls, 1);
+});
+
+test("falha transitória tem uma retentativa deduplicada e logs sem URL nem corpo", async () => {
+  const events = [], delays = [];
+  let calls = 0;
+  const client = createWeatherClient({
+    requestJson: async () => {
+      if (++calls === 1) throw new Error("https://host.example/?senha=segredo");
+      return forecast();
+    },
+    pause: async duration => { delays.push(duration); },
+    logger: { error: event => events.push(JSON.parse(event)), info: event => events.push(JSON.parse(event)) },
+  });
+  const result = await Promise.all([client.getWeather(location), client.getWeather(location)]);
+  assert.equal(result.length, 2);
+  assert.equal(calls, 2);
+  assert.ok(delays[0] >= 250 && delays[0] < 500);
+  assert.deepEqual(events.map(({ category, attempt }) => [category, attempt]), [["network", 1], ["success", 2]]);
+  assert.doesNotMatch(JSON.stringify(events), /segredo|latitude|Paracambi|https:\/\//);
+});
 
 test("transporte HTTPS interpreta JSON válido", async (t) => {
   mockTransport(t, {});
@@ -178,7 +220,7 @@ test("transporte HTTPS rejeita erro HTTP, JSON inválido e resposta maior que 1 
 test("transporte HTTPS encerra requisição após 8 segundos e retorna 504", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const transport = mockTransport(t, { hang: true });
-  const request = createWeatherClient().getWeather(location);
+  const request = createWeatherClient({ retries: 0 }).getWeather(location);
   const rejection = assert.rejects(request, { statusCode: 504, message: "O serviço de clima demorou para responder" });
   t.mock.timers.tick(8000);
   await rejection;

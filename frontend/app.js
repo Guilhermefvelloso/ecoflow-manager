@@ -95,7 +95,11 @@ function initDashboard() {
   carregarDados();
   setInterval(() => {
     if (!conectado) carregarDados();
-    if (snapshotDashboard) exibirOrigem(snapshotDashboard);
+    if (snapshotDashboard) {
+      exibirOrigem(snapshotDashboard);
+      const clima = snapshotDashboard.origem === "simulated" ? snapshotDashboard.clima_observado : snapshotDashboard.clima;
+      if (climaAntigo(clima)) atualizarEstadoClimaDash(clima);
+    }
   }, 5000);
 }
 
@@ -200,10 +204,29 @@ function atualizarComparacao(d) {
     d.origem === "simulated" ? "Comparação pausada durante a simulação." : real ? "Aguardando previsão do mesmo dia." : "");
 }
 
-function atualizarClimaDash(c) {
+function climaAntigo(clima) {
+  const status = clima?.meteorologia;
+  return !!status?.stale || Date.now() - Date.parse(status?.fetchedAt) >= 600000 ||
+    Date.now() - Date.parse(clima?.observedAt) >= 1800000;
+}
+
+function horarioClima(c) {
   const horario = c?.hora_local?.split("T");
-  textoEm("weather-observation", horario?.length === 2 ? "· " + horario[0].split("-").reverse().join("/") + " às " + horario[1] : "");
-  document.getElementById("dash-weather-retry").hidden = !!c;
+  if (horario?.length === 2) return horario[0].split("-").reverse().join("/") + " às " + horario[1];
+  if (c?.meteorologia?.fetchedAt) {
+    return "consulta de " + new Date(c.meteorologia.fetchedAt).toLocaleString("pt-BR", { timeZone: fusoInstalacao });
+  }
+  return "horário da observação indisponível";
+}
+
+function atualizarEstadoClimaDash(c) {
+  const antigo = climaAntigo(c);
+  textoEm("weather-observation", c ? (antigo ? "· Dados antigos · " : "· ") + horarioClima(c) : "");
+  document.getElementById("dash-weather-retry").hidden = !!c && !antigo;
+}
+
+function atualizarClimaDash(c) {
+  atualizarEstadoClimaDash(c);
   if (!c) {
     document.getElementById("clima-icon").replaceChildren();
     textoEm("dash-city", "");
@@ -852,6 +875,7 @@ function initManutencoes(aoListarDispositivos) {
 function initPrevisao() {
   let cidadeSelecionada = null;
   let climaCarregado = false;
+  let observacaoInstalacao;
   let geracaoHoraChart, impactoChart, chartLocation;
   let requisicaoAtual = 0;
   let carregando = false;
@@ -900,6 +924,7 @@ function initPrevisao() {
       if (!Array.isArray(d.previsao)) throw new Error("Resposta de clima inválida");
       if (!cidade) { usarFuso(d.timezone); textoEm("shell-site",d.instalacao_nome || "Instalação solar"); }
       const clima = d.origem === "simulated" && !cidade ? d.clima_observado : d.clima;
+      observacaoInstalacao = cidade ? null : clima;
       const local = clima?.cidade || d.cidade || cidade?.nome || "Local da instalação";
       const locationKey = JSON.stringify([local, d.lat, d.lon]);
       const mudouLocal = chartLocation !== locationKey;
@@ -923,7 +948,7 @@ function initPrevisao() {
       if (!cidade) renderHeatmap(d.heatmap);
       const applySolar = solar => {
         if(requisicao !== requisicaoAtual) return;
-        document.getElementById("weather-retry").hidden = !!clima && !!solar && !solar.stale;
+        document.getElementById("weather-retry").hidden = !!clima && !climaAntigo(clima) && !!solar && !solar.stale;
         const daily=(solar?.days || []).map(day=>({label:day.date.slice(8)+"/"+day.date.slice(5,7),kWh:day.energyKWh}));
         const forecast=d.previsao.map(p=>({...p,geracao_est:daily.find(day=>day.label===p.data)?.kWh ?? null}));
         renderPrevisao7(forecast); renderImpactoChart(forecast); renderGeracaoHora(solar); renderHorarios(solar);
@@ -938,8 +963,8 @@ function initPrevisao() {
       climaCarregado = true;
       cidadeSelecionada = cidade ? { nome:d.cidade || cidade.nome, lat:d.lat, lon:d.lon } : null;
       if (!clima) document.getElementById("weather-retry").hidden = false;
-      document.getElementById("ultima-atualizacao").textContent = clima ? "Atualizado: " +
-        (clima.hora_local?.replace("T"," ") || new Date().toLocaleTimeString("pt-BR", {timeZone:d.timezone || d.solar?.timezone || "America/Sao_Paulo",hour:"2-digit",minute:"2-digit"})) : "Clima indisponível.";
+      textoEm("ultima-atualizacao", clima ? (climaAntigo(clima) ? "Dados antigos · " : "Atualizado: ") +
+        horarioClima(clima) : "Clima indisponível.");
     } catch(e) {
       if (requisicao === requisicaoAtual) {
         document.getElementById("weather-retry").hidden = false;
@@ -1206,6 +1231,13 @@ window.buscarCidade = async function() {
 
   carregarDados();
   setInterval(() => { if (!carregando) carregarDados(); }, 10 * 60 * 1000);
+  setInterval(() => {
+    if (document.hidden || cidadeSelecionada || carregando || !climaCarregado) return;
+    if (!observacaoInstalacao || climaAntigo(observacaoInstalacao)) {
+      if (observacaoInstalacao) textoEm("ultima-atualizacao", "Dados antigos · " + horarioClima(observacaoInstalacao));
+      carregarDados();
+    }
+  }, 60000);
 }
 
 // ══════════════════════════════════════════════════════
