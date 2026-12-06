@@ -9,7 +9,9 @@ const { DEFAULT_DEMO_DEVICE_ID } = require("../src/repositories/shared");
 // Chaves sintéticas limitadas a estes testes; nenhum serviço externo é consultado.
 const deviceKey = "api-tests-device-".padEnd(64, "d");
 const adminKey = "api-tests-admin-".padEnd(64, "a");
-const environment = { DEVICE_API_KEY: deviceKey, ADMIN_API_KEY: adminKey };
+const simulationPassword = "fixture lake blue orchard";
+const simulationHeaders = { "x-simulation-password": simulationPassword };
+const environment = { DEVICE_API_KEY: deviceKey, ADMIN_API_KEY: adminKey, SIMULATION_PASSWORD: simulationPassword };
 const reading = { tensao: 40, corrente: 5, potencia: 200, temperatura: 35 };
 const deviceHeaders = { "x-api-key": deviceKey };
 const adminHeaders = { "x-admin-key": adminKey };
@@ -281,7 +283,7 @@ test("Socket.IO entrega snapshot inicial e eventos persistidos sem instalação 
   assert.equal(measured.potencia, 200);
   assert.equal(measured.origem, "real");
   assert.equal((await api.request("/api/medicoes")).body.data[0].measuredAt, measured.timestamp);
-  await api.post("/api/simular", { cenario: "nublado" }, adminHeaders);
+  await api.post("/api/simular", { cenario: "nublado" }, simulationHeaders);
   assert.equal((await nextSnapshot(3)).origem, "simulated");
   assert.equal((await api.request("/api/medicoes?source=real")).body.data.length, 1);
   assert.ok(api.events.every(event => event.room === `installation:${api.config.installationId}`));
@@ -289,7 +291,7 @@ test("Socket.IO entrega snapshot inicial e eventos persistidos sem instalação 
 
 test("horário e falha pertencem ao gerador simulado; encerrar preserva histórico e libera o modo real", async t => {
   const api = await start(t);
-  const simulate = (cenario, hora) => api.post("/api/simular", { cenario, hora }, adminHeaders);
+  const simulate = (cenario, hora) => api.post("/api/simular", { cenario, hora }, simulationHeaders);
   assert.equal((await simulate("falha_painel", "24:01")).status, 400);
   await simulate("ceu_limpo", "12:00");
   const noon = (await api.request("/api/dados")).body;
@@ -306,7 +308,7 @@ test("horário e falha pertencem ao gerador simulado; encerrar preserva históri
   assert.equal(night.alertas.length, 0);
   assert.equal((await api.post("/api/encerrar-simulacao")).status, 401);
   await simulate("falha_painel", "10:30");
-  assert.equal((await api.post("/api/encerrar-simulacao", {}, adminHeaders)).status, 200);
+  assert.equal((await api.post("/api/encerrar-simulacao", {}, simulationHeaders)).status, 200);
   const real = (await api.request("/api/dados")).body;
   assert.equal(real.origem, "real");
   assert.equal(real.potencia, null);

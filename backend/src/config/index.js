@@ -1,4 +1,5 @@
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { StartupConfigError } = require("../startup-diagnostics");
 const { DEFAULT_DEMO_DEVICE_ID } = require("../repositories/shared");
 
@@ -22,6 +23,16 @@ function readConfig(env = process.env) {
   }
   if (env.DEVICE_API_KEY === env.ADMIN_API_KEY) {
     throw new StartupConfigError("DEVICE_API_KEY,ADMIN_API_KEY", "DEVICE_API_KEY e ADMIN_API_KEY devem ser diferentes.", "CONFIG_DUPLICATE");
+  }
+  const simulationPassword = env.SIMULATION_PASSWORD || "";
+  if (simulationPassword) {
+    if (!/^[\x20-\x7e]{12,128}$/.test(simulationPassword) || simulationPassword !== simulationPassword.trim()) {
+      throw new StartupConfigError("SIMULATION_PASSWORD",
+        "A senha de simulação deve ter entre 12 e 128 caracteres ASCII imprimíveis, sem espaços nas extremidades.");
+    }
+    if (keys.some(key => env[key] === simulationPassword)) {
+      throw new StartupConfigError("SIMULATION_PASSWORD", "A senha de simulação deve ser exclusiva.", "CONFIG_DUPLICATE");
+    }
   }
 
   const port = Number(env.PORT || 3001);
@@ -51,6 +62,9 @@ function readConfig(env = process.env) {
   }
   const defaultSource = env.DEFAULT_SOURCE || "real";
   if (!["real", "simulated"].includes(defaultSource)) throw new StartupConfigError("DEFAULT_SOURCE", "DEFAULT_SOURCE deve ser real ou simulated.");
+  if (defaultSource === "simulated" && !simulationPassword) {
+    throw new StartupConfigError("SIMULATION_PASSWORD", "Configure a senha antes de iniciar em modo simulado.", "CONFIG_REQUIRED");
+  }
   const databaseUrl = env.DATABASE_URL || "";
   if (databaseUrl) {
     let url;
@@ -70,6 +84,7 @@ function readConfig(env = process.env) {
     onRender: render,
     deviceApiKey: env.DEVICE_API_KEY,
     adminApiKey: env.ADMIN_API_KEY,
+    simulationPasswordDigest: simulationPassword ? createHash("sha256").update(simulationPassword).digest("hex") : null,
     allowedOrigins: Object.freeze([...new Set(allowedOrigins)]),
     installationId: installationId.toLowerCase(), deviceId: deviceId.toLowerCase(), defaultSource, databaseUrl, databasePoolMax,
     databaseSsl: env.DATABASE_SSL === "true",

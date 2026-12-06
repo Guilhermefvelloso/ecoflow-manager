@@ -180,18 +180,20 @@ test("manutenções rejeitam dados malformados e descrição acima do limite", (
   }
 });
 
-test("simulação usa campo password e envia chave apenas em header", async () => {
+test("simulação solicita sua senha e envia apenas o header próprio", async () => {
   const env = environment({ fetcher:() => response({ status:"ok" }) });
   const pending = env.context.simular("nublado");
-  const input = env.document.getElementById("sim-admin-key");
+  const input = env.document.getElementById("simulation-password");
   assert.equal(input.type, "password");
-  input.value = "admin-test-secret";
+  assert.equal(env.document.getElementById("sim-auth-dialog").querySelector("label").textContent, "Senha da simulação");
+  input.value = "fixture lake blue orchard";
   await env.document.getElementById("sim-auth-dialog").querySelector("form").dispatch("submit");
   await pending;
   assert.equal(env.calls.length, 1);
-  assert.equal(env.calls[0].options.headers["X-Admin-Key"], "admin-test-secret");
+  assert.equal(env.calls[0].options.headers["X-Simulation-Password"], "fixture lake blue orchard");
+  assert.equal(env.calls[0].options.headers["X-Admin-Key"], undefined);
   assert.deepEqual(JSON.parse(env.calls[0].options.body), { cenario:"nublado" });
-  assert.equal(env.calls[0].url.includes("admin-test-secret"), false);
+  assert.equal(env.calls[0].url.includes("fixture"), false);
   assert.equal(env.values.size, 0);
   assert.equal(input.value, "");
   assert.equal(env.document.getElementById("sim-auth-dialog"), null);
@@ -202,7 +204,7 @@ test("cancelar diálogo ou Escape não dispara simulação", async () => {
     const env = environment();
     const pending = env.context.simular("reset");
     const dialog = env.document.getElementById("sim-auth-dialog");
-    const input = env.document.getElementById("sim-admin-key");
+    const input = env.document.getElementById("simulation-password");
     input.value = "discard-me";
     if (cancelWithEscape) await dialog.dispatch("cancel");
     else await dialog.querySelectorAll("button").find(button => button.textContent === "Cancelar").click();
@@ -216,11 +218,21 @@ test("cancelar diálogo ou Escape não dispara simulação", async () => {
 test("simulação trata 401 sem armazenar chave ou acusar sucesso", async () => {
   const env = environment({ fetcher:() => response({ erro:"Unauthorized" }, 401) });
   const pending = env.context.simular("falha_painel");
-  env.document.getElementById("sim-admin-key").value = "wrong-secret";
+  env.document.getElementById("simulation-password").value = "wrong-secret";
   await env.document.getElementById("sim-auth-dialog").querySelector("form").dispatch("submit");
   await pending;
   assert.match(env.alerts[0], /inválida|não autorizado/);
   assert.equal(env.alerts.some(message => message.includes("wrong-secret")), false);
+  assert.equal(env.values.size, 0);
+});
+
+test("simulação informa o Retry-After sem guardar a senha", async () => {
+  const env = environment({ fetcher: async () => ({ ok: false, status: 429, headers: { get: () => "120" } }) });
+  const pending = env.context.simular("encerrar");
+  env.document.getElementById("simulation-password").value = "wrong-secret";
+  await env.document.getElementById("sim-auth-dialog").querySelector("form").dispatch("submit");
+  await pending;
+  assert.match(env.alerts[0], /120 s/);
   assert.equal(env.values.size, 0);
 });
 

@@ -44,8 +44,8 @@ function createEcoflowServer({ config = readConfig(), repository,
     next();
   });
   app.use(cors({ origin: config.allowedOrigins, methods: ["GET", "POST", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "X-API-Key", "X-Admin-Key"],
-    exposedHeaders: ["X-Weather-Stale", "X-Weather-Fetched-At"] }));
+    allowedHeaders: ["Content-Type", "X-API-Key", "X-Admin-Key", "X-Simulation-Password"],
+    exposedHeaders: ["X-Weather-Stale", "X-Weather-Fetched-At", "Retry-After"] }));
   app.use((req, res, next) => ready ? next() : next(httpError(503, "Persistência indisponível. Tente novamente.")));
   app.get("/healthz", (req, res) => res.json({ status: "ok" }));
   app.get("/api/health", asyncRoute(async (req, res) => {

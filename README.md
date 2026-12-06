@@ -149,7 +149,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | Variável | Configuração |
 |----------|--------------|
 | `DEVICE_API_KEY` | Chave exclusiva para receber telemetria do ESP32. |
-| `ADMIN_API_KEY` | Outra chave, exclusiva para simulação, mudança de modo e manutenção. |
+| `ADMIN_API_KEY` | Chave administrativa para registrar, editar e excluir manutenções. |
+| `SIMULATION_PASSWORD` | Frase exclusiva para iniciar, alterar e encerrar simulações. Use de 12 a 128 caracteres ASCII imprimíveis, com espaços apenas entre palavras. |
 | `DATABASE_URL` | Conexão PostgreSQL obrigatória na execução normal. |
 | `DEFAULT_SOURCE` | `real` por padrão; `simulated` habilita demonstração explícita. |
 | `PORT` | Porta HTTP local; padrão `3001`. |
@@ -173,7 +174,7 @@ EcoFlow Manager 4.0 em escuta na porta 3001
 
 Em loopback, o frontend usa o backend local na porta 3001. Para outra porta ou host de desenvolvimento, defina `window.ECOFLOW_BACKEND` antes de carregar `api-client.js`. Na Vercel, o build recebe a origem HTTPS pública em `ECOFLOW_BACKEND_URL`. HTTP e Socket.IO usam esse mesmo endereço. Sirva o frontend por HTTP local ou HTTPS.
 
-O botão de simulação solicita a chave administrativa em um campo de senha a cada operação. A chave é enviada em `X-Admin-Key`, não fica no HTML, na URL ou no armazenamento do navegador. Cancelar o diálogo não envia requisição. CORS não substitui essa autenticação. As consultas de leitura e o dashboard continuam públicos nesta etapa.
+O botão de simulação pede a senha da simulação em um campo mascarado. O navegador envia o valor digitado em `X-Simulation-Password` e limpa o campo ao fechar o diálogo. A senha configurada fica no backend. A quinta tentativa incorreta em cinco minutos bloqueia as três rotas de simulação por cinco minutos no processo e retorna `429` com `Retry-After`. Os cadastros de manutenção continuam usando a chave administrativa.
 
 > O backend inicia somente após confirmar o bootstrap no PostgreSQL. Sem hardware, o modo real permanece sem medições; simulação exige seleção explícita. Falha do banco nunca ativa armazenamento em memória.
 
@@ -261,14 +262,14 @@ O dashboard possui um botão 🧪 que permite simular cenários sem hardware:
 | GET | `/api/previsao` | Previsão meteorológica de sete dias com geração estimada quando disponível |
 | GET | `/api/estimativas` | Irradiância, potência média, energia, projeções e premissas da instalação |
 | PUT / DELETE | `/api/manutencoes/:id` | Edita ou exclui manutenção com credencial administrativa |
-| POST | `/api/encerrar-simulacao` | Encerra a geração simulada com credencial administrativa |
+| POST | `/api/encerrar-simulacao` | Encerra a geração simulada com `X-Simulation-Password` |
 | GET | `/api/alertas` | Retorna alertas ativos |
 | GET | `/api/historico` | Até 1.000 amostras recentes do dispositivo selecionado, filtradas pelo dia da instalação |
 | GET | `/api/historico-alertas` | Histórico recente de alertas da origem selecionada |
 | GET | `/api/heatmap` | Retorna lista vazia até existir agregação energética validada |
 | GET | `/api/buscar-cidade/:nome` | Retorna `{cidade, lat, lon, clima, previsao}` sem alterar a instalação |
-| POST | `/api/simular` | Simula cenário; exige `X-Admin-Key` e cenário em JSON com `hora` opcional no formato HH:mm |
-| POST | `/api/modo-simulado` | Retoma simulação automática; exige `X-Admin-Key`, sem corpo obrigatório |
+| POST | `/api/simular` | Simula cenário com `X-Simulation-Password` e cenário em JSON, com `hora` opcional no formato HH:mm |
+| POST | `/api/modo-simulado` | Retoma simulação automática com `X-Simulation-Password`, sem corpo obrigatório |
 
 A busca aceita opcionalmente `?lat=...&lon=...` para preservar a seleção exata do autocomplete. As coordenadas devem ser fornecidas juntas e estar nos intervalos de latitude/longitude válidos. A cidade escolhida permanece somente na página de previsão, inclusive nas atualizações periódicas; não muda o dashboard ou o estado dos demais clientes. O heatmap continua pertencendo à instalação.
 

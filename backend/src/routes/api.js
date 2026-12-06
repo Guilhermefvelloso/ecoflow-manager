@@ -1,6 +1,7 @@
 const express = require("express");
 const { requireKey, requireJson, validScenario } = require("../middlewares/security");
 const { deviceAuthentication } = require("../middlewares/device-auth");
+const { requireSimulationPassword } = require("../middlewares/simulation-auth");
 const { asyncRoute, httpError } = require("../middlewares/errors");
 const validation = require("../validation/requests");
 
@@ -12,6 +13,7 @@ function publicDevice(device) {
 function registerApiRoutes({ app, config, repository, monitoring, weatherClient }) {
   const jsonBody = express.json({ limit: "8kb", strict: true, inflate: false });
   const adminOnly = requireKey("x-admin-key", config.adminApiKey);
+  const simulationOnly = requireSimulationPassword(config.simulationPasswordDigest);
   const deviceOnly = deviceAuthentication(repository);
   const defaultInstallation = validation.uuid(config.installationId);
 
@@ -56,20 +58,20 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     res.json({ status: "ok", modo: "real", created, measurementId: measurement.id });
   }));
 
-  app.post("/api/modo-simulado", adminOnly, asyncRoute(async (req, res) => {
+  app.post("/api/modo-simulado", simulationOnly, asyncRoute(async (req, res) => {
     select(req, [], { source: false });
     await monitoring.enableSimulation();
     res.json({ status: "ok", modo: "simulado" });
   }));
 
-  app.post("/api/simular", adminOnly, requireJson, jsonBody, asyncRoute(async (req, res) => {
+  app.post("/api/simular", simulationOnly, requireJson, jsonBody, asyncRoute(async (req, res) => {
     select(req, [], { source: false });
     if (!validScenario(req.body)) throw httpError(400, "Cenário de simulação inválido.");
     await monitoring.simulate(req.body.cenario, req.body.hora);
     res.json({ status: "ok", cenario: req.body.cenario });
   }));
 
-  app.post("/api/encerrar-simulacao", adminOnly, asyncRoute(async (req,res) => {
+  app.post("/api/encerrar-simulacao", simulationOnly, asyncRoute(async (req,res) => {
     select(req, [], {source:false});
     await monitoring.endSimulation();
     res.json({modo:"real"});

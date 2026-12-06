@@ -77,6 +77,7 @@ Quando houver autorização para publicar, conecte o repositório GitHub e use o
 | --- | --- |
 | `DATABASE_URL` | Segredo da role `ecoflow_app` no Neon, preferencialmente URL com pooling e `sslmode=verify-full`. |
 | `DEVICE_API_KEY`, `ADMIN_API_KEY` | Dois segredos aleatórios independentes. Use um gerador de senhas para gerar 64 caracteres hexadecimais por chave. A chave do dispositivo vai também na configuração privada do ESP32. |
+| `SIMULATION_PASSWORD` | Senha exclusiva de simulação. Use uma frase de 12 a 128 caracteres ASCII imprimíveis, com espaços apenas entre palavras. |
 | `ALLOWED_ORIGINS` | Origem HTTPS exata e estável do frontend, por exemplo `https://seu-projeto.vercel.app`. Separe domínios adicionais por vírgula. Curingas, caminhos e barra final são recusados. |
 | `NODE_VERSION`, `NODE_ENV` | `24` e `production`, definidos no Blueprint. A versão principal corresponde à usada na suíte de preparação. |
 | `DATABASE_SSL`, `DATABASE_POOL_MAX`, `DEFAULT_SOURCE` | `true`, `3`, `real`, definidos no Blueprint. |
@@ -84,7 +85,13 @@ Quando houver autorização para publicar, conecte o repositório GitHub e use o
 | `DEFAULT_INSTALLATION_ID`, `DEFAULT_DEVICE_ID` | Opcionais. Os UUIDs de bootstrap constam em `backend/.env.example`. Mantenha os IDs estáveis após a primeira inicialização. |
 | `PORT`, `RENDER` | Fornecidas pelo Render. A API escuta em `0.0.0.0:$PORT` e ignora o arquivo local de configuração nesse ambiente. |
 
-Use a mesma origem permitida para HTTP e para o handshake Socket.IO. O firmware pode enviar telemetria sem o cabeçalho Origin e continua precisando de `x-api-key`. A leitura da instalação é pública, inclusive histórico e descrições de manutenção. Limite esses campos a informações adequadas para exibição pública. Os comandos administrativos exigem `X-Admin-Key`. [Web Services do Render](https://render.com/docs/web-services)
+Use a mesma origem permitida para HTTP e para o handshake Socket.IO. O firmware pode enviar telemetria sem o cabeçalho Origin e continua precisando de `x-api-key`. A leitura da instalação é pública, inclusive histórico e descrições de manutenção. Limite esses campos a informações adequadas para exibição pública. As gravações de manutenção exigem `X-Admin-Key` e os comandos de simulação exigem `X-Simulation-Password`. [Web Services do Render](https://render.com/docs/web-services)
+
+### Configurar a senha da simulação
+
+No serviço da API no Render, abra **Environment → Add Environment Variable**. Adicione a chave `SIMULATION_PASSWORD` e digite uma frase exclusiva, diferente da chave de manutenção e da chave do ESP32. Use **Save only** para gravá-la sem iniciar um deploy. A senha entra em vigor no próximo deploy autorizado do backend. Publique o frontend atualizado na mesma janela, pois o formulário antigo ainda envia a credencial administrativa. O Blueprint declara a variável com `sync: false` e o valor fica apenas no Render. [Variáveis e segredos no Render](https://render.com/docs/configure-environment-variables)
+
+O backend bloqueia as três rotas de simulação por cinco minutos a partir da quinta tentativa incorreta dentro da janela de cinco minutos. Durante o bloqueio, solicitações autenticadas também recebem `429` com `Retry-After`. O limite é compartilhado pela instância, é independente de cabeçalhos de IP e reinicia com o processo.
 
 Se o processo sair com status 1, procure a linha `[Inicialização]` nos logs. `etapa=config` e `etapa=setup` indicam a variável a conferir. `etapa=bootstrap` registra a operação e um código seguro. Por exemplo, `connect` com `28P01` indica falha de autenticação, `insert_installation` com `42P01` indica tabela ausente no esquema acessível e `read_device` com `42501` indica falta de permissão na leitura com bloqueio. `23505` sinaliza conflito de unicidade durante a operação indicada. `BOOTSTRAP_DEVICE_CONFLICT` e `BOOTSTRAP_DEMO_CONFLICT` indicam que o registro encontrado não corresponde à instalação e à origem esperadas. `etapa=listen` com `EADDRINUSE` indica que a porta já está ocupada.
 

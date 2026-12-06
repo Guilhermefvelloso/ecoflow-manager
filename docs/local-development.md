@@ -19,6 +19,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 Preencha `POSTGRES_PASSWORD` no `.env` da raiz e `DEVICE_API_KEY`/`ADMIN_API_KEY` em `backend/.env`. O profile `app` monta uma URL de conexão; use letras, números, `_` e `-` nos valores `POSTGRES_USER`, `POSTGRES_DB` e `POSTGRES_PASSWORD`. A senha hexadecimal gerada atende a essa regra. Não publique os arquivos locais nem a URL preenchida.
 
+Para testar a simulação localmente, defina `SIMULATION_PASSWORD` em `backend/.env` e reinicie o backend. Use uma frase exclusiva de 12 a 128 caracteres ASCII imprimíveis, sem espaços nas extremidades. Coloque o valor entre aspas no arquivo se ele contiver espaços ou `#`. Com a variável vazia e `DEFAULT_SOURCE=real`, as rotas de simulação retornam `503`. O modo inicial simulado requer a senha configurada.
+
 Em `backend/.env`, configure `DATABASE_URL` com o mesmo usuário, senha, banco e porta definidos na raiz, usando o host `127.0.0.1`. O arquivo de exemplo mostra o formato, sem uma senha utilizável. Mantenha `DATABASE_SSL=false` apenas para esse banco local.
 
 ## Banco e API no host

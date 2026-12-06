@@ -247,7 +247,9 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     assert.ok(Math.abs(energy.kWh - (201.5 + 202.5) / 60000) < 1e-10);
     await t.test("API HTTP grava telemetria e manutenção e recupera após reinício", async apiTest => {
       const config = readConfig({ DEVICE_API_KEY: defaults.deviceApiKey,
-        ADMIN_API_KEY: "postgres-http-admin-tests-only".padEnd(64, "a") });
+        ADMIN_API_KEY: "postgres-http-admin-tests-only".padEnd(64, "a"),
+        SIMULATION_PASSWORD: "fixture lake blue orchard" });
+      const simulationHeaders = { "Content-Type": "application/json", "X-Simulation-Password": "fixture lake blue orchard" };
       let unavailable = false;
       let temperature = 24;
       let weatherCalls = 0;
@@ -291,7 +293,7 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         const simulatedHistory = () => repository.listMeasurements(defaults.installationId, { source: "simulated" });
         await apiTest.test("encerrar interrompe as gravações periódicas e recupera a leitura real anterior", async () => {
           const before = await simulatedHistory();
-          const start = await fetch(service.base + "/api/simular", { method: "POST", headers,
+          const start = await fetch(service.base + "/api/simular", { method: "POST", headers: simulationHeaders,
             body: JSON.stringify({ cenario: "ceu_limpo", hora: "12:00" }) });
           assert.equal(start.status, 200);
           service.runtime.startBackgroundTasks();
@@ -299,7 +301,7 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
           while ((await simulatedHistory()).length < before.length + 2 && Date.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 100));
           }
-          const end = await fetch(service.base + "/api/encerrar-simulacao", { method: "POST", headers });
+          const end = await fetch(service.base + "/api/encerrar-simulacao", { method: "POST", headers: simulationHeaders });
           assert.equal(end.status, 200);
           const stopped = await simulatedHistory();
           assert.ok(stopped.length >= before.length + 2);

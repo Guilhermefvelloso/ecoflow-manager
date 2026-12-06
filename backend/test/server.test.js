@@ -8,14 +8,16 @@ const { createMemoryRepository } = require("../src/repositories/memory-repositor
 // Credenciais sintéticas, exclusivas dos testes; nunca usadas no serviço real.
 const deviceKey = "test-device-".padEnd(64, "d");
 const adminKey = "test-admin-".padEnd(64, "a");
-const environment = { DEVICE_API_KEY: deviceKey, ADMIN_API_KEY: adminKey };
+const simulationPassword = "fixture lake blue orchard";
+const simulationHeaders = { "x-simulation-password": simulationPassword };
+const environment = { DEVICE_API_KEY: deviceKey, ADMIN_API_KEY: adminKey, SIMULATION_PASSWORD: simulationPassword };
 const reading = { tensao: 40, corrente: 5, potencia: 200, temperatura: 35.5 };
 const weatherFor = local => ({
   clima: { cidade: local.cidade, temperatura: 25, nebulosidade: 15, fator_geracao: 1, descricao: "Céu limpo", icone: "01d" },
   previsao: Array.from({ length: 7 }, (_, i) => ({ dia: "Ter", data: `${17 + i}/11`, geracao_est: 14 })),
 });
 
-async function start(t, overrides = {}) {
+async function start(t, overrides = {}, env = environment) {
   const calls = [];
   const events = [];
   const weatherClient = {
@@ -23,7 +25,7 @@ async function start(t, overrides = {}) {
     async getWeather(local) { calls.push(["weather", local]); return weatherFor(local); },
     ...overrides,
   };
-  const runtime = createEcoflowServer({ config: readConfig(environment), repository: createMemoryRepository(),
+  const runtime = createEcoflowServer({ config: readConfig(env), repository: createMemoryRepository(),
     weatherClient, logger: { error() {}, log() {} } });
   t.mock.method(runtime.io, "to", () => ({ emit: (name, data) => events.push({ name, data: structuredClone(data) }) }));
   t.after(() => runtime.close());
@@ -66,6 +68,17 @@ test("configuração valida porta e origens exatas", () => {
   assert.deepEqual(config.allowedOrigins, ["https://example.com"]);
 });
 
+test("configuração aceita frase de simulação exclusiva e não guarda o valor na configuração", () => {
+  for (const value of [adminKey, deviceKey, "curta", " " + simulationPassword, simulationPassword + "\n", "x".repeat(129)]) {
+    assert.throws(() => readConfig({ ...environment, SIMULATION_PASSWORD: value }), error => error.variable === "SIMULATION_PASSWORD");
+  }
+  const config = readConfig(environment);
+  assert.match(config.simulationPasswordDigest, /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(config).includes(simulationPassword));
+  assert.throws(() => readConfig({ ...environment, SIMULATION_PASSWORD: "", DEFAULT_SOURCE: "simulated" }),
+    error => error.variable === "SIMULATION_PASSWORD");
+});
+
 test("importação e criação não consultam clima nem iniciam simulação", async t => {
   const api = await start(t);
   assert.equal(api.getMode(), "real");
@@ -75,7 +88,7 @@ test("importação e criação não consultam clima nem iniciam simulação", as
 
 test("simulação explícita inicia uma vez e deixa de sobrescrever telemetria aceita", async t => {
   const api = await start(t);
-  await api.post("/api/modo-simulado", undefined, { "x-admin-key": adminKey });
+  await api.post("/api/modo-simulado", undefined, simulationHeaders);
   const beforeTick = api.events.length;
   t.mock.timers.enable({ apis: ["setInterval"] });
   api.startBackgroundTasks();
@@ -164,23 +177,27 @@ test("JSON malformado, tipo inadequado, infinito JSON e corpo grande são rejeit
   assert.equal(api.events.length, 0);
 });
 
-test("ambas as rotas administrativas rejeitam acesso anônimo e chave de dispositivo", async t => {
+test("rotas de simulação e credenciais de administração ou dispositivo ficam isoladas", async t => {
   const api = await start(t);
   await api.post("/api/dados", reading, { "x-api-key": deviceKey });
   const before = (await api.request("/api/dados")).body;
-  for (const path of ["/api/simular", "/api/modo-simulado"]) {
-    for (const headers of [{}, { "x-admin-key": deviceKey }, { "x-api-key": deviceKey }, { "x-admin-key": "errada" }]) {
+  for (const path of ["/api/simular", "/api/modo-simulado", "/api/encerrar-simulacao"]) {
+    for (const headers of [{}, { "x-admin-key": adminKey }, { "x-api-key": deviceKey }]) {
       assert.equal((await api.post(path, { cenario: "falha_painel" }, headers)).status, 401);
     }
   }
   assert.equal(api.getMode(), "real");
   assert.deepEqual((await api.request("/api/dados")).body, before);
   assert.equal(api.events.length, 1);
+  const draft = { description: "Manutenção de teste", performedAt: "2026-12-05" };
+  assert.equal((await api.post("/api/manutencoes", draft, { "x-admin-key": simulationPassword })).status, 401);
+  assert.equal((await api.post("/api/dados", reading, { "x-api-key": simulationPassword })).status, 401);
+  assert.equal((await api.post("/api/manutencoes", draft, { "x-admin-key": adminKey })).status, 201);
 });
 
-test("admin autorizado preserva cenários existentes e pode voltar ao modo simulado", async t => {
+test("senha de simulação preserva cenários existentes e pode voltar ao modo simulado", async t => {
   const api = await start(t);
-  const headers = { "x-admin-key": adminKey };
+  const headers = simulationHeaders;
   for (const cenario of ["nublado", "ceu_limpo", "falha_painel", "reset"]) {
     assert.equal((await api.post("/api/simular", { cenario }, headers)).status, 200);
   }
@@ -192,11 +209,51 @@ test("admin autorizado preserva cenários existentes e pode voltar ao modo simul
   assert.equal(api.getMode(), "simulado");
 });
 
+test("cinco tentativas incorretas bloqueiam as três rotas e a janela expira sem afetar a administração", async t => {
+  const api = await start(t);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const paths = ["/api/simular", "/api/modo-simulado", "/api/encerrar-simulacao"];
+  for (let index = 0; index < 5; index++) {
+    const incorrect = index === 0 ? adminKey : "fixture wrong phrase";
+    const result = await api.post(paths[index % paths.length], { cenario: "nublado" }, {
+      "x-simulation-password": incorrect,
+      "x-forwarded-for": `192.0.2.${index + 1}`,
+      Origin: "http://localhost:5500",
+    });
+    assert.equal(result.status, index === 4 ? 429 : 401);
+    assert.ok(!JSON.stringify(result.body).includes(incorrect));
+    if (index === 4) {
+      assert.equal(result.headers.get("retry-after"), "300");
+      assert.match(result.headers.get("access-control-expose-headers"), /retry-after/i);
+    }
+  }
+  t.mock.timers.setTime(now + 240000);
+  const blocked = await api.post("/api/modo-simulado", undefined, simulationHeaders);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("retry-after"), "60");
+  assert.equal(api.getMode(), "real");
+  assert.equal(api.events.length, 0);
+  const result = await api.post("/api/manutencoes", { description: "Inspeção", performedAt: "2026-12-05" },
+    { "x-admin-key": adminKey });
+  assert.equal(result.status, 201);
+  t.mock.timers.setTime(now + 300000);
+  assert.equal((await api.post("/api/modo-simulado", undefined, simulationHeaders)).status, 200);
+  assert.equal(api.getMode(), "simulado");
+});
+
+test("sem senha configurada a simulação fica indisponível mas a leitura permanece ativa", async t => {
+  const api = await start(t, {}, { ...environment, SIMULATION_PASSWORD: "" });
+  assert.equal((await api.post("/api/modo-simulado", undefined, { "x-admin-key": adminKey })).status, 503);
+  assert.equal((await api.request("/api/dados")).status, 200);
+  assert.equal(api.events.length, 0);
+});
+
 test("cenário desconhecido ou malformado não altera estado", async t => {
   const api = await start(t);
   const before = (await api.request("/api/dados")).body;
   for (const body of [{}, { cenario: "desconhecido" }, { cenario: "reset", extra: 1 }, []]) {
-    assert.equal((await api.post("/api/simular", body, { "x-admin-key": adminKey })).status, 400);
+    assert.equal((await api.post("/api/simular", body, simulationHeaders)).status, 400);
   }
   assert.deepEqual((await api.request("/api/dados")).body, before);
   assert.equal(api.events.length, 0);
@@ -204,9 +261,9 @@ test("cenário desconhecido ou malformado não altera estado", async t => {
 
 test("falha meteorológica não aplica reset parcial", async t => {
   const api = await start(t, { async getWeather() { throw Object.assign(new Error("segredo upstream"), { statusCode: 502 }); } });
-  await api.post("/api/simular", { cenario: "falha_painel" }, { "x-admin-key": adminKey });
+  await api.post("/api/simular", { cenario: "falha_painel" }, simulationHeaders);
   const before = (await api.request("/api/dados")).body;
-  const response = await api.post("/api/simular", { cenario: "reset" }, { "x-admin-key": adminKey });
+  const response = await api.post("/api/simular", { cenario: "reset" }, simulationHeaders);
   assert.equal(response.status, 502);
   assert.ok(!JSON.stringify(response.body).includes("segredo"));
   assert.deepEqual((await api.request("/api/dados")).body, before);
@@ -265,8 +322,8 @@ test("origens autorizadas funcionam e origens externas são barradas no HTTP e S
   assert.equal((await api.request("/socket.io/?EIO=4&transport=polling", { headers: denied })).status, 403);
   assert.equal((await api.request("/socket.io/?EIO=4&transport=polling", { headers: allowed })).status, 200);
   const preflight = await api.request("/api/simular", { method: "OPTIONS", headers: {
-    ...allowed, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type,x-admin-key",
+    ...allowed, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type,x-simulation-password",
   } });
   assert.equal(preflight.status, 204);
-  assert.match(preflight.headers.get("access-control-allow-headers"), /x-admin-key/i);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /x-simulation-password/i);
 });

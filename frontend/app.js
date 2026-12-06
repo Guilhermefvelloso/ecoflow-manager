@@ -445,7 +445,7 @@ function toggleSimMenu() {
   document.getElementById("sim-toggle").setAttribute("aria-expanded", String(aberto));
 }
 
-function solicitarChaveAdmin(opcoes = {}) {
+function solicitarCredencial(opcoes = {}) {
   return new Promise(resolve => {
     const previousFocus = document.activeElement;
     const dialog = document.createElement("dialog");
@@ -456,11 +456,11 @@ function solicitarChaveAdmin(opcoes = {}) {
     titulo.id = "sim-auth-title";
     titulo.textContent = opcoes.titulo || "Autorizar simulação";
     const label = document.createElement("label");
-    label.htmlFor = "sim-admin-key";
-    label.textContent = "Chave de administrador";
+    label.htmlFor = opcoes.simulacao ? "simulation-password" : "sim-admin-key";
+    label.textContent = opcoes.simulacao ? "Senha da simulação" : "Chave de administrador";
     label.className = "input-label";
     const input = document.createElement("input");
-    input.id = "sim-admin-key";
+    input.id = label.htmlFor;
     input.type = "password";
     input.className = "input-field";
     input.autocomplete = "off";
@@ -485,7 +485,7 @@ function solicitarChaveAdmin(opcoes = {}) {
     }
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const chave = input.value.trim();
+      const chave = opcoes.simulacao ? input.value : input.value.trim();
       if (chave) concluir(chave);
     });
     cancelar.addEventListener("click", () => concluir(null));
@@ -509,17 +509,24 @@ async function simular(cenario) {
   trigger?.setAttribute("aria-expanded","false");
   trigger?.focus();
   try {
-    const chave = await solicitarChaveAdmin(cenario === "encerrar" ? {titulo:"Encerrar simulação", acao:"Voltar ao monitoramento real"} : undefined);
-    if (!chave) return;
+    const senha = await solicitarCredencial({
+      simulacao: true,
+      ...(cenario === "encerrar" ? { titulo: "Encerrar simulação", acao: "Voltar ao monitoramento real" } : {})
+    });
+    if (!senha) return;
     const hora = document.getElementById("sim-hour")?.value;
     await requestJSON(cenario === "encerrar" ? "/api/encerrar-simulacao" : "/api/simular", {
-      method:"POST", headers:{"Content-Type":"application/json", "X-Admin-Key":chave},
+      method:"POST", headers:{"Content-Type":"application/json", "X-Simulation-Password":senha},
       body: JSON.stringify(cenario === "encerrar" ? {} : { cenario, ...(hora ? {hora} : {}) })
     });
   } catch(e) {
-    alert(e.status === 401 || e.status === 403
-      ? "Chave de administrador inválida ou acesso não autorizado."
-      : "Não foi possível aplicar o cenário. Verifique a conexão e tente novamente.");
+    if (e.status === 429) {
+      alert(e.retryAfter > 0 ? `Muitas tentativas. Tente novamente em ${e.retryAfter} s.` : "Muitas tentativas. Aguarde antes de tentar novamente.");
+    } else if (e.status === 401 || e.status === 403) {
+      alert("Senha da simulação inválida ou acesso não autorizado.");
+    } else {
+      alert("Não foi possível aplicar o cenário. Verifique a conexão e tente novamente.");
+    }
   } finally {
     simulacaoEmAndamento = false;
   }
@@ -790,7 +797,7 @@ function initManutencoes(aoListarDispositivos) {
           const select=document.getElementById("manut-painel"); select.value=registro.deviceId || "";
           if(registro.deviceId && select.value!==registro.deviceId){ const opt=criarTexto("","Dispositivo do registro","option");opt.value=registro.deviceId;select.appendChild(opt);select.value=registro.deviceId; } campo.focus(); };
         excluir.onclick=async()=>{ if(salvando || !window.confirm("Excluir o registro de "+data+"? "+registro.description))return;
-          salvando=true;try {const key=await solicitarChaveAdmin({titulo:"Excluir manutenção",acao:"Confirmar exclusão"});if(!key)return;
+          salvando=true;try {const key=await solicitarCredencial({titulo:"Excluir manutenção",acao:"Confirmar exclusão"});if(!key)return;
             await requestJSON("/api/manutencoes/"+registro.id,{method:"DELETE",headers:{"X-Admin-Key":key}});
             if(editando===registro.id){modoEdicao(null);campo.value="";} await carregarManutencoes();
           } catch {textoEm("manut-status","Não foi possível confirmar a exclusão. Consulte o registro e a autorização.");}finally{salvando=false;} };
@@ -852,7 +859,7 @@ function initManutencoes(aoListarDispositivos) {
     campo.setCustomValidity("");
     salvando = true;
     try {
-      const chave = await solicitarChaveAdmin({ titulo:editando?"Editar manutenção":"Registrar manutenção", acao:"Salvar no servidor" });
+      const chave = await solicitarCredencial({ titulo:editando?"Editar manutenção":"Registrar manutenção", acao:"Salvar no servidor" });
       if (!chave) return;
       await requestJSON("/api/manutencoes"+(editando?"/"+editando:""), {
         method:editando?"PUT":"POST", headers:{ "Content-Type":"application/json", "X-Admin-Key":chave },
