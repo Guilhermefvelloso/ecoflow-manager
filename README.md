@@ -226,7 +226,7 @@ https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32
 
 ## ☁️ Deploy em produção
 
-A branch `melhorias-v4` contém configuração para frontend estático na Vercel, API no Render (Virgínia) e PostgreSQL 17 no Neon (AWS us-east-1). O guia cobre a ordem de publicação, as duas conexões, a migration manual, as variáveis e os limites dos planos gratuitos. [Publicação e operação](docs/production.md)
+A branch `main` contém configuração para frontend estático na Vercel, API no Render (Virgínia) e PostgreSQL 17 no Neon (AWS us-east-1). O guia cobre a ordem de publicação, as duas conexões, a migration manual, as variáveis e os limites dos planos gratuitos. [Publicação e operação](docs/production.md)
 
 Gere chaves novas para a publicação e para o firmware. Considere exposta a credencial antiga do histórico Git.
 

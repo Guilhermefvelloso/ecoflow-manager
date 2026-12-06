@@ -1,6 +1,6 @@
 # Publicação do EcoFlow Manager 4.0
 
-O GitHub fornece o código da branch `melhorias-v4`. A Vercel serve arquivos estáticos, o Render hospeda uma instância Node com Express e Socket.IO na Virgínia, e o Neon guarda os dados no PostgreSQL 17 em AWS US East 1. O ambiente Docker continua com seu volume, comandos e credenciais próprios. [Desenvolvimento local](local-development.md)
+O GitHub fornece o código da branch `main`. A Vercel serve arquivos estáticos, o Render hospeda uma instância Node com Express e Socket.IO na Virgínia, e o Neon guarda os dados no PostgreSQL 17 em AWS US East 1. O ambiente Docker continua com seu volume, comandos e credenciais próprios. [Desenvolvimento local](local-development.md)
 
 Antes de enviar a versão ao GitHub, revise `git status --short --branch`. O checkout usado pelos provedores precisa incluir as migrations, as sete telas, os assets do redesign, os scripts e os dois manifestos de publicação. `git ls-files -ci --exclude-standard` deve retornar vazio. Os arquivos `.env.example` contêm os modelos públicos. As credenciais reais ficam no gerenciador de segredos ou na sessão indicada abaixo.
 
@@ -68,7 +68,7 @@ Quando houver autorização para publicar, conecte o repositório GitHub e use o
 | Campo | Valor |
 | --- | --- |
 | Tipo, região e plano | Web Service, Node, Virginia, Free, uma instância |
-| Branch e diretório | `melhorias-v4`, `backend` |
+| Branch e diretório | `main`, `backend` |
 | Build e Start | `npm ci --omit=dev --ignore-scripts` e `npm start` |
 | Health Check Path | `/healthz` |
 | Auto-deploy | Desligado. Aplique futuras migrations antes de liberar a versão correspondente. |
@@ -97,9 +97,9 @@ Se o processo sair com status 1, procure a linha `[Inicialização]` nos logs. `
 
 ## 4. Configurar a Vercel
 
-Importe o mesmo repositório pela **raiz**, selecione **Other** e configure `melhorias-v4` como Production Branch. O arquivo de configuração define build `node scripts/build-frontend.js` e saída estática `dist`. Em **Production**, defina **somente** `ECOFLOW_BACKEND_URL` com a origem HTTPS efetiva do Render, sem barra final. O build insere essa origem pública no cliente compartilhado das sete telas. Alterar a origem exige novo build. Para usar Preview, configure uma API de teste e uma origem de preview estável autorizada nessa API. [vercel.json](../vercel.json) · [Configuração de build da Vercel](https://vercel.com/docs/builds/configure-a-build)
+Importe o mesmo repositório pela **raiz**, selecione **Other** e configure `main` como Production Branch. O arquivo de configuração define build `node scripts/build-frontend.js` e saída estática `dist`. Em **Production**, defina **somente** `ECOFLOW_BACKEND_URL` com a origem HTTPS efetiva do Render, sem barra final. O build insere essa origem pública no cliente compartilhado das sete telas. Alterar a origem exige novo build. Para usar Preview, configure uma API de teste e uma origem de preview estável autorizada nessa API. [vercel.json](../vercel.json) · [Configuração de build da Vercel](https://vercel.com/docs/builds/configure-a-build)
 
-Os pushes em `melhorias-v4` têm deploy automático desativado no `vercel.json`. Essa proteção também consta em `frontend/vercel.json` para projetos antigos cuja raiz na Vercel seja `frontend/`. Inicie a publicação manualmente quando houver autorização, usando a configuração da raiz do repositório. [Configuração Git da Vercel](https://vercel.com/docs/project-configuration/git-configuration)
+Os pushes em `main` têm deploy automático desativado no `vercel.json`. Essa proteção também consta em `frontend/vercel.json` para projetos antigos cuja raiz na Vercel seja `frontend/`. Inicie a publicação manualmente quando houver autorização, usando a configuração da raiz do repositório. [Configuração Git da Vercel](https://vercel.com/docs/project-configuration/git-configuration)
 
 Para conferir a montagem local, execute o build na raiz de um checkout limpo.
 
