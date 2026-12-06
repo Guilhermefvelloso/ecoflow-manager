@@ -15,8 +15,36 @@ test("irradiância média horária conserva zero, lacunas, origem e instante fin
   assert.deepEqual(rows.map(r => r.kind), ["historical", "historical", "forecast"]);
   assert.ok(rows.every(r => r.assumptions.source === "estimated"));
   assert.throws(() => calculate(payload([0, 3601], [100, 200]), setup));
-  assert.throws(() => calculate(payload([3600], [-1]), setup));
+  assert.deepEqual(calculate(payload([3600], [-1]), setup), []);
+  assert.throws(() => calculate(payload([3600, 3600], [1, 2]), setup));
+  assert.throws(() => calculate(payload([7200, 3600], [1, 2]), setup));
   assert.throws(() => calculate({ ...payload([3600], [1]), hourly_units: {} }, setup));
+});
+
+test("ignora amostras negativas, ausentes ou inválidas e recupera a cobertura quando chegam valores válidos", () => {
+  const installation = { ...site, timezone: "UTC", performanceRatio: 1 };
+  const assumptions = model(installation);
+  const start = Date.parse("2026-12-05T00:00:00Z");
+  const now = start + 10 * HOUR + HOUR / 2;
+  const times = Array.from({ length: 24 }, (_, index) => (start + (index + 1) * HOUR) / 1000);
+  const values = Array(24).fill(500);
+  values[0] = 0;
+  const broken = values.slice();
+  broken[1] = -1;
+  broken[3] = null;
+  broken[10] = undefined;
+  broken[15] = "500";
+  const withoutHour = times.filter((_, index) => index !== 4);
+  const rows = calculate(payload(withoutHour, broken.filter((_, index) => index !== 4)), assumptions, now);
+  assert.equal(rows.length, 19);
+  assert.equal(rows[0].irradiance, 0);
+  const missing = summarize(rows, installation, now);
+  assert.equal(missing.current, null);
+  assert.equal(missing.days[0].energyKWh, null);
+  assert.equal(missing.days[0].savings, null);
+  const restored = summarize(calculate(payload(times, values), assumptions, now + 1000), installation, now);
+  assert.equal(restored.days[0].energyKWh, 23);
+  assert.equal(restored.current.irradiance, 500);
 });
 
 test("dias distintos, mês civil completo e horário de verão respeitam a cobertura", () => {

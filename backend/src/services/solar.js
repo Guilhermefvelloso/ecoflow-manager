@@ -23,11 +23,12 @@ function calculate(data, assumptions, now = Date.now()) {
   for (const [index, timestamp] of times.entries()) {
     const end = timestamp * 1000;
     const value = radiation[index];
-    if (!Number.isSafeInteger(timestamp) || (index && timestamp - times[index - 1] !== 3600)) {
+    const step = index ? timestamp - times[index - 1] : 3600;
+    if (!Number.isSafeInteger(timestamp) || step <= 0 || step % 3600 !== 0) {
       throw new Error("Intervalo solar inválido");
     }
-    if (value === null) continue;
-    if (!Number.isFinite(value) || value < 0) throw new Error("Irradiância inválida");
+    // Uma amostra inválida deixa a hora sem cobertura e não gera linha para o upsert.
+    if (!Number.isFinite(value) || value < 0) continue;
     rows.push({
       endAt: new Date(end).toISOString(), kind: end <= now ? "historical" : "forecast", generatedAt,
       powerW: assumptions.installedPowerW * value / 1000 * assumptions.ratio, irradiance: value, assumptions,

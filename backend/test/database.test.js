@@ -203,6 +203,24 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     assert.deepEqual(await migrate(pool), ["003_weather_cache.sql"]);
     assert.deepEqual(await migrate(pool), []);
     assert.deepEqual(await repository.latestSolar(defaults.installationId), [solar]);
+    await t.test("lote parcial preserva histórico válido e atualização posterior preenche a lacuna", async () => {
+      const { calculate, model } = require("../src/services/solar");
+      const site = await repository.createInstallation({
+        name: "Cobertura solar de teste", latitude: -22, longitude: -43, installedPowerW: 2800,
+      });
+      const assumptions = model(site);
+      const times = [3600, 7200, 10800];
+      const sample = (radiation, now) => calculate({
+        hourly_units: { shortwave_radiation: "W/m²" },
+        hourly: { time: times, shortwave_radiation: radiation },
+      }, assumptions, now);
+      await repository.saveSolar(site.id, sample([600, null, null], 14400000));
+      await repository.saveSolar(site.id, sample([-1, null, 500], 18000000));
+      const history = () => repository.solarHistory(site.id, assumptions, new Date(0).toISOString());
+      assert.deepEqual((await history()).map(row => row.irradiance), [600, 500]);
+      await repository.saveSolar(site.id, sample([-1, 700, null], 21600000));
+      assert.deepEqual((await history()).map(row => row.irradiance), [600, 700, 500]);
+    });
     const retryAt = new Date(Date.now() + 3600000).toISOString();
     await repository.saveWeatherBackoff("api.open-meteo.com", retryAt);
     await repository.saveWeatherBackoff("api.open-meteo.com", new Date().toISOString());
