@@ -5,7 +5,7 @@
   let observer;
   function setup() {
     observer?.disconnect();
-    const targets = document.querySelectorAll(".dash-grid > section, .op-bento > section, .report-layout > section, .array-details, .next > *, .journey > *");
+    const targets = document.querySelectorAll(".dash-grid > section, .op-bento > section, .report-layout > section, .array-details, .story > *, .architecture-layout > *, .insights > *");
     targets.forEach(el => el.classList.remove("reveal-pending", "reveal-in"));
     if (reduced.matches || !("IntersectionObserver" in window)) return;
     observer = new IntersectionObserver(entries => {

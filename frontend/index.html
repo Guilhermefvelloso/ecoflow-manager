@@ -56,7 +56,8 @@
 
         <aside class="sky-glass" aria-labelledby="clima-title">
           <div class="sky-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#pin"/></svg><h2 id="clima-title">Clima<span id="dash-city"></span></h2><a href="previsao.html" aria-label="Abrir clima e previsão"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#arrowUpRight"/></svg></a></div>
-          <p class="sky-provider">Open-Meteo <span id="weather-observation" role="status"></span> <button type="button" id="dash-weather-retry" hidden>Atualizar clima</button></p>
+          <p class="sky-provider">Open-Meteo <span id="weather-observation"></span></p>
+          <p class="sky-provider"><span id="weather-schedule" role="status"></span> <button type="button" id="dash-weather-retry" hidden>Consultar clima salvo</button></p>
           <div class="sky-body">
             <div class="sky-reading"><span id="clima-icon" aria-hidden="true"></span><div><strong id="clima-temp">—</strong><p id="clima-desc">Consultando clima…</p></div></div>
             <dl class="sky-facts">
@@ -104,7 +105,7 @@
                 </table></div>
               </details>
               <dl class="estimate-facts"><div><dt>Potência média nesta hora</dt><dd id="forecast-now">—</dd></div><div><dt>Índice de céu por nebulosidade</dt><dd id="fator-badge">—</dd><span id="clima-bar-pct" class="dash-sr"></span><span class="factor-track"><span id="clima-bar-fill"></span></span></div></dl>
-            </details><button class="dash-button" id="forecast-refresh" type="button">Atualizar estimativa</button>
+            </details><button class="dash-button" id="forecast-refresh" type="button">Consultar estimativa salva</button>
           </section>
 
         </div>

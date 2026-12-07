@@ -53,7 +53,7 @@ function requestJson(url) {
           const status = response.statusCode;
           const retryAfter = status === 429 || status === 503 ? retrySeconds(response.headers?.["retry-after"]) : undefined;
           fail(new WeatherServiceError(502, status === 429 ? "rate_limit" : "upstream_http", status,
-            retryAfter ?? (status === 429 ? 60 : undefined)));
+            status === 429 ? retryAfter || 60 : retryAfter));
           return;
         }
 
@@ -136,17 +136,22 @@ function fatorDeNuvens(nuvens) {
   return 1.0;
 }
 
-function validateWeather(data) {
-  if (!isObject(data) || !isObject(data.current) || !isObject(data.daily)) {
-    throw new WeatherServiceError(502);
-  }
-  const c = data.current;
-  const d = data.daily;
+const CURRENT_FIELDS = "temperature_2m,relative_humidity_2m,wind_speed_10m,cloud_cover,weather_code";
+const DAILY_FIELDS = "temperature_2m_max,temperature_2m_min,weather_code,cloud_cover_mean,precipitation_sum";
+
+function validateCurrent(data) {
+  const c = data?.current;
+  if (!isObject(c)) throw new WeatherServiceError(502);
   if (!isNumber(c.temperature_2m) || !isNumber(c.relative_humidity_2m, 0, 100)
     || !isNumber(c.wind_speed_10m, 0) || !isNumber(c.cloud_cover, 0, 100)
     || !weatherCode(c.weather_code)) {
     throw new WeatherServiceError(502);
   }
+}
+
+function validateForecast(data) {
+  const d = data?.daily;
+  if (!isObject(d)) throw new WeatherServiceError(502);
   const fields = ["time", "temperature_2m_max", "temperature_2m_min", "weather_code",
     "cloud_cover_mean", "precipitation_sum"];
   if (fields.some((field) => !Array.isArray(d[field]) || d[field].length !== 8)) {
@@ -163,6 +168,11 @@ function validateWeather(data) {
     }
   }
   return dates;
+}
+
+function validateWeather(data) {
+  validateCurrent(data);
+  return validateForecast(data);
 }
 
 function createWeatherClient({ requestJson: fetchJson = requestJson, logger, repository,
@@ -182,11 +192,10 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
       diagnostic(operation, host, "queue_timeout", undefined, 0, 0, 5);
       throw new WeatherServiceError(502, "queue_timeout", undefined, 5);
     }
-    if (repository && !state.loaded) {
+    if (repository && Date.now() >= state.retryAt) {
       try {
         const saved = await repository.loadWeatherBackoff(host);
         state.retryAt = Date.parse(saved?.retryAt) || 0;
-        state.loaded = true;
       } catch {
         diagnostic(operation, host, "backoff_read_failed", undefined, 0, 0);
         throw new WeatherServiceError(502, "backoff_read_failed", undefined, 30);
@@ -255,28 +264,18 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     return task;
   }
 
-  async function getWeather({ lat, lon, cidade, timezone = "America/Sao_Paulo" }) {
-    if (!validCoordinates(lat, lon) || !isText(cidade)) throw new WeatherServiceError(502);
-    const url = new URL("https://api.open-meteo.com/v1/forecast");
-    url.search = new URLSearchParams({
-      latitude: lat,
-      longitude: lon,
-      current: "temperature_2m,relative_humidity_2m,wind_speed_10m,cloud_cover,weather_code,uv_index",
-      daily: "temperature_2m_max,temperature_2m_min,weather_code,cloud_cover_mean,precipitation_sum",
-      timezone,
-      forecast_days: "8",
-    }).toString();
-    const data = await cachedFetch(url.toString(), 600000, "weather", validateWeather);
-    const dates = validateWeather(data);
+  function climateFrom(data, cidade) {
     const c = data.current;
-    const d = data.daily;
+    const hourly = data.hourly;
+    const hour = typeof c.time === "string" ? c.time.slice(0, 13) + ":00" : null;
+    const uv = c.uv_index ?? (hour ? hourly?.uv_index?.[hourly.time?.indexOf(hour)] : undefined);
     const clima = {
       temperatura: Math.round(c.temperature_2m),
       ...wmoDescricao(c.weather_code, c.cloud_cover),
       umidade: c.relative_humidity_2m,
       vento: Math.round(c.wind_speed_10m),
       nebulosidade: c.cloud_cover,
-      ...(isNumber(c.uv_index, 0) ? { indice_uv: c.uv_index } : {}),
+      ...(isNumber(uv, 0) ? { indice_uv: uv } : {}),
       ...(typeof c.time === "string" ? { hora_local: c.time } : {}),
       cidade: cidade.trim(),
       fator_geracao: fatorDeNuvens(c.cloud_cover),
@@ -285,7 +284,12 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
       const observed = Date.parse(c.time + "Z") - data.utc_offset_seconds * 1000;
       if (Number.isFinite(observed)) clima.observedAt = new Date(observed).toISOString();
     }
-    const previsao = dates.slice(1).map((date, index) => {
+    return clima;
+  }
+
+  function forecastFrom(data) {
+    const d = data.daily;
+    return validateForecast(data).slice(1).map((date, index) => {
       const i = index + 1;
       const fator = fatorDeNuvens(d.cloud_cover_mean[i]);
       return {
@@ -301,7 +305,33 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
         chuva: Number(d.precipitation_sum[i].toFixed(1)),
       };
     });
-    return { clima, previsao, ...(timezone === "auto" && data.timezone ? { timezone:data.timezone } : {}) };
+  }
+
+  function weatherUrl({ lat, lon, cidade, timezone = "America/Sao_Paulo" }, params) {
+    if (!validCoordinates(lat, lon) || !isText(cidade)) throw new WeatherServiceError(502);
+    const url = new URL("https://api.open-meteo.com/v1/forecast");
+    url.search = new URLSearchParams({ latitude: lat, longitude: lon, timezone, ...params });
+    return url.toString();
+  }
+
+  async function getCurrent(local) {
+    const url = weatherUrl(local, { current: CURRENT_FIELDS, hourly: "uv_index", forecast_hours: "1" });
+    const data = await cachedFetch(url, 0, "current_conditions", validateCurrent);
+    const climate = climateFrom(data, local.cidade);
+    if (!climate.observedAt) throw new WeatherServiceError(502);
+    return climate;
+  }
+
+  async function getForecast(local) {
+    const url = weatherUrl(local, { daily: DAILY_FIELDS, forecast_days: "8" });
+    return forecastFrom(await cachedFetch(url, 0, "seven_day_forecast", validateForecast));
+  }
+
+  async function getWeather(local) {
+    const url = weatherUrl(local, { current: CURRENT_FIELDS + ",uv_index", daily: DAILY_FIELDS, forecast_days: "8" });
+    const data = await cachedFetch(url, 15 * 60000, "weather", validateWeather);
+    return { clima: climateFrom(data, local.cidade), previsao: forecastFrom(data),
+      ...(local.timezone === "auto" && data.timezone ? { timezone: data.timezone } : {}) };
   }
 
   async function findCity(nome) {
@@ -330,16 +360,16 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     };
   }
 
-  async function getSolar(site, pastDays=62) {
+  async function getSolar(site, pastDays=62, { scheduled = false } = {}) {
     const {model,calculate} = require("./solar");
     const assumptions=model(site);
     const url=new URL("https://api.open-meteo.com/v1/forecast");
     url.search=new URLSearchParams({latitude:site.latitude, longitude:site.longitude, hourly:assumptions.radiation,
       timezone:"GMT",timeformat:"unixtime",past_days:String(pastDays),forecast_days:"9",
       ...(assumptions.tilt === null ? {} : {tilt:assumptions.tilt,azimuth:assumptions.azimuth})});
-    const data = await cachedFetch(url.toString(), pastDays === 1 ? 3600000 : 0, "irradiance", payload => {
+    const data = await cachedFetch(url.toString(), !scheduled && pastDays === 1 ? 3600000 : 0, "irradiance", payload => {
       const rows = calculate(payload, assumptions);
-      if (!rows.length || (pastDays !== 1 && !rows.some(row => row.kind === "forecast"))) {
+      if (!rows.length || ((scheduled || pastDays !== 1) && !rows.some(row => row.kind === "forecast"))) {
         throw new WeatherServiceError(502);
       }
     });
@@ -363,7 +393,7 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
       return row.kind === "historical" && end >= from && end <= to;
     });
   }
-  return { getWeather, findCity, getSolar, getSolarHistory };
+  return { getWeather, getCurrent, getForecast, findCity, getSolar, getSolarHistory };
 }
 
 module.exports = { createWeatherClient };

@@ -10,6 +10,7 @@ function createMemoryRepository() {
   const solar = new Map();
   const weatherSnapshots = new Map();
   const weatherBackoff = new Map();
+  const weatherJobs = new Map();
   const maintenances = new Map();
   const copy = value => value == null ? null : structuredClone(value);
   const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -188,6 +189,31 @@ function createMemoryRepository() {
       }
     },
     async loadWeatherBackoff(host) { return copy(weatherBackoff.get(host)); },
+    async loadWeatherJobs(id, key) {
+      return copy([...weatherJobs.values()].filter(row => row.id === id && row.key === key));
+    },
+    async claimWeatherJob(id, job, key, slot, now) {
+      const ref = id + "/" + job;
+      let row = weatherJobs.get(ref);
+      if (row?.leaseUntil > now) return null;
+      if (!row || row.key !== key) row = { id, job, key, failures: 0 };
+      if (row.completedSlot >= slot || row.retryAt > now) return null;
+      row.retryAt = null;
+      row.leaseToken = randomUUID();
+      row.leaseUntil = new Date(Date.parse(now) + 120000).toISOString();
+      weatherJobs.set(ref, row);
+      return copy(row);
+    },
+    async finishWeatherJob(id, job, token, result) {
+      const row = weatherJobs.get(id + "/" + job);
+      if (row?.leaseToken !== token) return false;
+      if (result.solarRows) await repository.saveSolar(id, result.solarRows);
+      for (const field of ["completedSlot", "fetchedAt", "payload"]) {
+        if (result[field] != null) row[field] = copy(result[field]);
+      }
+      Object.assign(row, { retryAt: result.retryAt, failure: result.failure, failures: result.failures ?? 0, leaseToken: null, leaseUntil: null });
+      return true;
+    },
     async saveWeatherBackoff(host, retryAt) {
       if (!(weatherBackoff.get(host)?.retryAt >= retryAt)) weatherBackoff.set(host, { retryAt });
     },

@@ -178,8 +178,11 @@
         const model = data.assumptions, day = data.days[0], slots = daySlots(data);
         const peak = slots.reduce((best,s,i) => s.value !== null && (best < 0 || s.value > slots[best].value) ? i : best,-1);
         element("forecast-total").textContent = number(day.energyKWh);
-        element("forecast-notice").textContent = data.stale ? "Base meteorológica antiga · consulte a atualização abaixo." :
-          !Number.isFinite(day.energyKWh) ? "Cobertura insuficiente para o total de hoje." : "";
+        const schedule = window.EcoFlowSolar.scheduleText(data.meteorologia, data.timezone);
+        element("forecast-notice").textContent = [
+          ...schedule.slice(data.generatedAt ? 1 : 0),
+          !Number.isFinite(day.energyKWh) ? "Cobertura insuficiente para o total de hoje." : "",
+        ].filter(Boolean).join(" · ");
         const best = slots[peak];
         element("best-slot").textContent = best?.value > 0 ? best.from+"–"+best.to : "—";
         element("best-note").textContent = best?.value > 0 ? number(best.value)+" kWh no melhor intervalo disponível" : "Sem pico de geração estimado";
@@ -190,8 +193,9 @@
         element("forecast-now").textContent = number(data.stale ? null : data.current?.powerW,0)+" W";
         element("forecast-savings").textContent = "R$ "+number(day.savings);
         const issued = data.generatedAt ? new Date(data.generatedAt).toLocaleString("pt-BR",{timeZone:data.timezone}) : "indisponível";
-        element("forecast-issued").textContent = "Base de " + issued;
+        element("forecast-issued").textContent = data.generatedAt ? schedule[0] || "Previsão atualizada em " + issued : "Previsão indisponível";
         if (data.generatedAt) element("forecast-issued").dateTime = data.generatedAt;
+        else element("forecast-issued").removeAttribute("datetime");
         element("compare-forecast").textContent = number(day.energyKWh) + " kWh";
         element("compare-forecast").dataset.date = day.date;
         element("compare-forecast").dataset.available = String(Number.isFinite(day.energyKWh));
@@ -218,6 +222,6 @@
     refreshButton.addEventListener("click", () => refresh(true));
     document.querySelector(".estimate-tag").addEventListener("click",()=>{element("model-details").querySelector("details").open=true;});
     refresh();
-    setInterval(()=>{if (!document.hidden) refresh();},300000);
+    setInterval(()=>{if (!document.hidden) refresh();},60000);
   });
 })();

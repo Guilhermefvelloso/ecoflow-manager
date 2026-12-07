@@ -226,7 +226,7 @@ test("previsão e heatmap vazios removem dados antigos sem gerar histórico", as
   await flush();
   assert.match(env.document.getElementById("heatmap-wrap-big").innerHTML, /<table/);
   data = snapshot({ clima:null, previsao:[], heatmap:[] });
-  env.intervals.find(item => item.delay === 600000).callback();
+  env.intervals.find(item => item.delay === 60000).callback();
   await flush();
   assert.match(env.document.getElementById("heatmap-wrap-big").textContent, /Nenhum histórico/);
   assert.match(env.document.getElementById("forecast-7").textContent, /não disponível/);

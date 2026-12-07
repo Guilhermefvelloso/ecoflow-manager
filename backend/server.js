@@ -45,7 +45,7 @@ function createEcoflowServer({ config = readConfig(), repository,
   });
   app.use(cors({ origin: config.allowedOrigins, methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "X-API-Key", "X-Admin-Key", "X-Simulation-Password"],
-    exposedHeaders: ["X-Weather-Stale", "X-Weather-Fetched-At", "Retry-After"] }));
+    exposedHeaders: ["X-Weather-Stale", "X-Weather-Fetched-At", "X-Weather-Next-At", "X-Weather-Retry-At", "Retry-After"] }));
   app.use((req, res, next) => ready ? next() : next(httpError(503, "Persistência indisponível. Tente novamente.")));
   app.get("/healthz", (req, res) => res.json({ status: "ok" }));
   app.get("/api/health", asyncRoute(async (req, res) => {
@@ -91,7 +91,7 @@ function createEcoflowServer({ config = readConfig(), repository,
     return closing;
   }
   server.on("close", () => { void monitoring.stop(); });
-  return { app, server, io, initialize, close, startBackgroundTasks,
+  return { app, server, io, initialize, close, startBackgroundTasks, refreshMeteorology: monitoring.refreshWeather,
     getMode: () => monitoring.currentSource() === "real" ? "real" : "simulado" };
 }
 

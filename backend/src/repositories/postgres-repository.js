@@ -172,12 +172,13 @@ function createPostgresRepository(pool) {
              coalesce(sum(right_s - left_s), 0) AS seconds FROM clipped`,
       [site, device, source, new Date(from).toISOString(), new Date(to).toISOString()]);
     },
-    async saveSolar(id, rows) {
+    async saveSolar(id, rows, client) {
       await query(`INSERT INTO solar_estimates(installation_id,end_at,kind,generated_at,power_w,irradiance,assumptions)
         SELECT $1,r."endAt",r.kind,r."generatedAt",r."powerW",r.irradiance,r.assumptions FROM jsonb_to_recordset($2::jsonb)
         AS r("endAt" timestamptz,kind text,"generatedAt" timestamptz,"powerW" float8,irradiance float8,assumptions jsonb)
         ON CONFLICT (installation_id,end_at,kind) DO UPDATE SET generated_at=excluded.generated_at,power_w=excluded.power_w,
-        irradiance=excluded.irradiance,assumptions=excluded.assumptions WHERE solar_estimates.generated_at < excluded.generated_at`,[id,JSON.stringify(rows)]);
+        irradiance=excluded.irradiance,assumptions=excluded.assumptions WHERE solar_estimates.generated_at < excluded.generated_at`,
+      [id, JSON.stringify(rows)], client);
     },
     latestSolar(id) {
       return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates WHERE installation_id=$1
@@ -201,6 +202,48 @@ function createPostgresRepository(pool) {
     },
     loadWeatherBackoff(host) {
       return one("SELECT retry_at FROM weather_provider_backoff WHERE host=$1 AND retry_at>now()", [host]);
+    },
+    loadWeatherJobs(id, key) {
+      return many("SELECT job,completed_slot,fetched_at,retry_at,failure,failures,lease_until,payload FROM weather_jobs WHERE installation_id=$1 AND location_key=$2", [id, key]);
+    },
+    claimWeatherJob(id, job, key, slot, now) {
+      const token = randomUUID();
+      return one(`INSERT INTO weather_jobs (installation_id,job,location_key,lease_token,lease_until)
+        VALUES ($1,$2,$3,$6,$5::timestamptz + interval '2 minutes')
+        ON CONFLICT (installation_id,job) DO UPDATE SET
+          completed_slot=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.completed_slot END,
+          fetched_at=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.fetched_at END,
+          payload=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.payload END,
+          failures=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.failures ELSE 0 END,
+          failure=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.failure END,
+          retry_at=NULL, location_key=$3, lease_token=$6, lease_until=excluded.lease_until
+        WHERE (weather_jobs.lease_until IS NULL OR weather_jobs.lease_until <= $5)
+          AND (weather_jobs.location_key<>$3 OR ((weather_jobs.completed_slot IS NULL OR weather_jobs.completed_slot<$4)
+            AND (weather_jobs.retry_at IS NULL OR weather_jobs.retry_at<=$5)))
+        RETURNING lease_token,failures,payload`, [id, job, key, slot, now, token]);
+    },
+    async finishWeatherJob(id, job, token, result) {
+      const sql = `UPDATE weather_jobs SET
+        completed_slot=coalesce($4,completed_slot), fetched_at=coalesce($5,fetched_at),
+        payload=coalesce($6::jsonb,payload), retry_at=$7, failure=$8, failures=$9,
+        lease_token=NULL, lease_until=NULL
+        WHERE installation_id=$1 AND job=$2 AND lease_token=$3`;
+      const values = [id, job, token, result.completedSlot, result.fetchedAt,
+        result.payload == null ? null : JSON.stringify(result.payload), result.retryAt, result.failure, result.failures ?? 0];
+      if (!result.solarRows) return (await query(sql, values)).rowCount > 0;
+      const client = await connect();
+      try {
+        await query("BEGIN", [], client);
+        const saved = (await query(sql, values, client)).rowCount > 0;
+        if (saved) await repository.saveSolar(id, result.solarRows, client);
+        await query("COMMIT", [], client);
+        return saved;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
     },
     saveWeatherBackoff(host, retryAt) {
       return query(`INSERT INTO weather_provider_backoff(host,retry_at) VALUES ($1,$2)

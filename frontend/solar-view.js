@@ -2,17 +2,37 @@
 (() => {
   let cached, pending, refreshed = 0;
   async function load(force = false) {
-    if (!pending && (force || !cached || Date.now()-refreshed>300000)) {
+    const due = Date.parse(cached?.meteorologia?.nextScheduledAt);
+    const retry = Date.parse(cached?.meteorologia?.retryAt);
+    const now = Date.now();
+    if (!pending && (force || !cached || now - refreshed >= 60000 ||
+        [due, retry].some(time => time > refreshed && time <= now))) {
       pending=window.EcoFlowAPI.requestJSON("/api/estimativas").then(result=>{
         if(result.source!=="estimated" || !Array.isArray(result.days)) throw Error("Resposta solar inválida");
         cached=result; refreshed=Date.now(); return result;
       }).finally(()=>{pending=null;});
     }
-    const result = await (pending || cached);
-    if (!result.stale && Date.now() - Date.parse(result.generatedAt) >= 3600000) return { ...result, stale: true };
-    return result;
+    return pending || cached;
   }
-  window.EcoFlowSolar={load};
+  function scheduleText(status, timezone, updated = "Previsão atualizada") {
+    if (!status) return [];
+    const time = value => new Intl.DateTimeFormat("pt-BR", {
+      timeZone: timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+    }).format(new Date(value));
+    const labels = {
+      rate_limited: "Limite temporário do Open-Meteo",
+      failed: "Falha na atualização",
+      delayed: "Atualização atrasada",
+      unavailable: "Dados ainda indisponíveis",
+    };
+    return [
+      status.fetchedAt ? updated + " em " + time(status.fetchedAt) : "",
+      status.nextScheduledAt ? "Próxima atualização programada: " + time(status.nextScheduledAt) : "",
+      labels[status.status],
+      status.retryAt ? "Nova tentativa a partir de " + time(status.retryAt) : "",
+    ].filter(Boolean);
+  }
+  window.EcoFlowSolar={load, scheduleText};
   const fmt=(v,n=2)=>Number.isFinite(v)?v.toLocaleString("pt-BR",{maximumFractionDigits:n}):"—";
   function exportForecast(data, format) {
     const header = ["Data", "Origem", "Energia (kWh)", "Economia projetada (BRL)", "Fuso", "Provedor", "Consulta UTC", "Base antiga", "Natureza", "kWp nominal", "Desempenho", "Irradiância utilizada"];
@@ -184,7 +204,7 @@
         if (!forecastDays.length) daysList.textContent = "Nenhum dia de previsão disponível.";
         forecastDays.forEach(d=>row(daysList,d.date.split("-").reverse().join("/"),fmt(d.energyKWh)+" kWh"));
         const a=data.assumptions;
-        status.textContent=(data.stale?"Provedor indisponível. ":"")+(data.generatedAt?"Base de "+new Date(data.generatedAt).toLocaleString("pt-BR",{timeZone:data.timezone})+" · "+data.timezone+". ":"Aguardando irradiância. ")+
+        status.textContent=[...scheduleText(data.meteorologia,data.timezone), "Fonte: Open-Meteo"].join(" · ")+". "+
           fmt(a.installedPowerW/1000)+" kWp · desempenho "+fmt(a.ratio*100,0)+"% · "+(a.tilt==null?"plano horizontal":"inclinação "+a.tilt+"°, azimute "+a.azimuth+"°")+". Tarifa R$ "+fmt(data.tariffPerKwh)+"/kWh. Totais exigem cobertura integral.";
       } catch {
         assumptions.open = true;

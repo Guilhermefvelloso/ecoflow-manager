@@ -236,7 +236,7 @@ test("simulação informa o Retry-After sem guardar a senha", async () => {
   assert.equal(env.values.size, 0);
 });
 
-test("consulta cidade localmente e mantém seleção na atualização automática", async () => {
+test("consulta cidade explicitamente e preserva seleção sem novas chamadas automáticas", async () => {
   const env = environment({ fetcher:url => response(url.includes("/api/buscar-cidade/") ? weather("Lisboa", 38.72, -9.14) : weather()) });
   env.context.initPrevisao();
   await flush();
@@ -248,14 +248,16 @@ test("consulta cidade localmente e mantém seleção na atualização automátic
   assert.equal(env.document.getElementById("heatmap-wrap-big").innerHTML, heatmap);
   assert.equal(firstCharts.every(chart => chart.destroyed), true);
   assert.equal(env.activeCharts.size, 2);
-  env.intervals.find(interval => interval.delay === 600000).callback();
+  const count = env.calls.length;
+  env.intervals.find(interval => interval.delay === 60000).callback();
   await flush();
   const last = env.calls.at(-1);
-  assert.match(last.url, /\/api\/buscar-cidade\/Lisboa\?lat=38.72&lon=-9.14$/);
+  assert.match(last.url, /\/api\/buscar-cidade\/Lisboa$/);
+  assert.equal(env.calls.length, count);
   assert.equal(env.calls.filter(call => call.url.endsWith("/api/dados")).length, 1);
   assert.equal(env.calls.every(call => !call.options?.method || call.options.method === "GET"), true);
   assert.equal(env.activeCharts.size, 2);
-  assert.match(env.document.getElementById("ultima-atualizacao").textContent, /^Atualizado:/);
+  assert.match(env.document.getElementById("ultima-atualizacao").textContent, /^Observação:/);
 });
 
 test("Enter seleciona sugestão uma única vez com as coordenadas corretas", async () => {

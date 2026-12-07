@@ -101,28 +101,41 @@ test("consulta simultânea, reinício e falha externa preservam a série meteoro
   const repository = createMemoryRepository();
   await repository.initializeDefaults(config);
   const settings = await repository.getInstallation(config.installationId);
+  const now = Date.parse("2026-12-05T12:15:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
   let calls = 0;
   const provider = { async getSolar() {
     calls++;
     return calculate(payload([Math.ceil(Date.now()/HOUR)*3600], [0]), model(settings));
   } };
-  const monitoring = client => createMonitoring({ config, repository, weatherClient: client, publish() {} });
+  const monitoring = client => createMonitoring({ config, repository, weatherClient: {
+    async getCurrent() { return { observedAt: new Date().toISOString() }; },
+    async getForecast() { return Array.from({ length: 7 }, () => ({})); },
+    ...client,
+  }, publish() {} });
   const first = monitoring(provider);
   const query = service => service.solar(config.installationId);
+  const [empty] = await Promise.all([query(first), query(first)]);
+  assert.equal(empty.generatedAt, null);
+  assert.equal(calls, 0);
+  await Promise.all([first.refreshWeather(), first.refreshWeather()]);
   const [a,b] = await Promise.all([query(first), query(first)]);
   assert.equal(calls, 1);
   assert.equal(a.generatedAt, b.generatedAt);
   assert.equal((await query(monitoring(provider))).current.powerW, 0);
   assert.equal(calls, 1);
   const stored = await repository.latestSolar(config.installationId);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * HOUR });
+  t.mock.timers.setTime(now + 2 * HOUR);
+  assert.equal((await query(monitoring(provider))).stale, false);
+  t.mock.timers.setTime(Date.parse("2026-12-05T15:00:00Z"));
   const down = monitoring({ getSolar() { throw Error("offline"); } });
+  await down.refreshWeather();
   const stale = await query(down);
   assert.equal(stale.stale, true);
   assert.equal(stale.generatedAt, stored[0].generatedAt);
   assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"real"}), []);
   assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"simulated"}), []);
-  repository.saveSolar = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
+  repository.latestSolar = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
   await assert.rejects(query(monitoring(provider)), {statusCode:503});
 });
 
@@ -148,24 +161,32 @@ test("renovação solar usa janela curta e corrige apenas lacunas no mês anteri
   await repository.saveSolar(config.installationId, [...rows.filter(row => Date.parse(row.endAt) !== gap), oldForecast]);
   const calls = [];
   const weatherClient = {
+    async getCurrent() { return { observedAt: new Date().toISOString() }; },
+    async getForecast() { return Array.from({ length: 7 }, () => ({})); },
     async getSolar(_, days) {
       calls.push(["recent", days]);
       return [{ ...oldForecast, endAt: new Date(Date.now() + HOUR / 2).toISOString(), generatedAt: new Date().toISOString() }];
     },
     async getSolarHistory(_, from, to) {
       calls.push(["history", from, to]);
-      return [{ ...rows[23], generatedAt: new Date(Date.now() + 1).toISOString() }];
+      return gap >= from && gap <= to ? [{ ...rows[23], generatedAt: new Date(Date.now() + 1).toISOString() }] : [];
     },
   };
   const start = () => createMonitoring({ repository, config, weatherClient, publish() {}, logger: { error() {} } });
-  const firstRead = await start().solar(config.installationId);
-  assert.deepEqual(calls, [["recent", 2], ["history", gap, gap]]);
+  const service = start();
+  await service.refreshWeather();
+  const firstRead = await service.solar(config.installationId);
+  assert.deepEqual(calls.map(call => call[0]), ["recent", "history", "history"]);
+  assert.equal(calls[0][1], 1);
+  assert.equal(calls[2][1], gap);
+  assert.ok(calls[2][2] - gap <= 7 * 24 * HOUR);
   assert.ok(Math.abs(firstRead.monthlyKWh - 612) < 1e-8);
   assert.equal(firstRead.generatedAt, new Date(now).toISOString());
   assert.equal((await repository.latestSolar(config.installationId))[0].kind, "forecast");
   t.mock.timers.setTime(now + 2 * HOUR);
-  const second = await start().solar(config.installationId);
-  assert.deepEqual(calls.at(-1), ["recent", 2]);
+  const later = start();
+  await later.refreshWeather();
+  const second = await later.solar(config.installationId);
   assert.equal(calls.length, 3);
   assert.ok(Math.abs(second.monthlyKWh - 612) < 1e-8);
   const history = await repository.solarHistory(config.installationId, model(installation), new Date(november).toISOString());

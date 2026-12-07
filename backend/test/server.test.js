@@ -23,6 +23,8 @@ async function start(t, overrides = {}, env = environment) {
   const weatherClient = {
     async findCity(nome) { calls.push(["find", nome]); return { cidade: `${nome}, RJ`, lat: -22, lon: -43 }; },
     async getWeather(local) { calls.push(["weather", local]); return weatherFor(local); },
+    async getCurrent(local) { calls.push(["weather", local]); return { ...weatherFor(local).clima, observedAt: new Date().toISOString() }; },
+    async getForecast(local) { return weatherFor(local).previsao; },
     ...overrides,
   };
   const runtime = createEcoflowServer({ config: readConfig(env), repository: createMemoryRepository(),
@@ -93,6 +95,7 @@ test("simulação explícita inicia uma vez e deixa de sobrescrever telemetria a
   t.mock.timers.enable({ apis: ["setInterval"] });
   api.startBackgroundTasks();
   api.startBackgroundTasks();
+  await api.refreshMeteorology();
   t.mock.timers.tick(3000);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(api.events.length, beforeTick + 2); // Uma amostra e a atualização do clima.
@@ -259,14 +262,13 @@ test("cenário desconhecido ou malformado não altera estado", async t => {
   assert.equal(api.events.length, 0);
 });
 
-test("falha meteorológica não aplica reset parcial", async t => {
+test("reset da simulação é independente da disponibilidade meteorológica", async t => {
   const api = await start(t, { async getWeather() { throw Object.assign(new Error("segredo upstream"), { statusCode: 502 }); } });
   await api.post("/api/simular", { cenario: "falha_painel" }, simulationHeaders);
-  const before = (await api.request("/api/dados")).body;
   const response = await api.post("/api/simular", { cenario: "reset" }, simulationHeaders);
-  assert.equal(response.status, 502);
-  assert.ok(!JSON.stringify(response.body).includes("segredo"));
-  assert.deepEqual((await api.request("/api/dados")).body, before);
+  assert.equal(response.status, 200);
+  assert.equal((await api.request("/api/dados")).body.simulacao.cenario, "reset");
+  assert.equal(api.calls.length, 0);
 });
 
 test("buscas de cidades concorrentes preservam todo o estado e não publicam eventos", async t => {

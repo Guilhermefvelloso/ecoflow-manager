@@ -39,7 +39,10 @@ function initDashboard() {
   const weatherRetry = document.getElementById("dash-weather-retry");
   weatherRetry.onclick = async () => {
     weatherRetry.disabled = true;
-    try { atualizarClimaDash(await requestJSON("/api/clima")); }
+    try {
+      const dados = await requestJSON("/api/dados");
+      atualizarClimaDash(dados.origem === "simulated" ? dados.clima_observado : dados.clima, dados.meteorologia);
+    }
     catch { textoEm("weather-observation","· atualização indisponível"); }
     finally { weatherRetry.disabled = false; }
   };
@@ -186,7 +189,7 @@ function atualizarDashboard(d) {
   textoEm("v-val", formatarValor(d.tensao, 1) + " V");
   textoEm("i-val", formatarValor(d.corrente, 2) + " A");
   textoEm("eff-pct", formatarValor(d.eficiencia) + (valorNumerico(d.eficiencia) ? "%" : ""));
-  atualizarClimaDash(simulado ? d.clima_observado : d.clima);
+  atualizarClimaDash(simulado ? d.clima_observado : d.clima, d.meteorologia);
   atualizarAlertas(Array.isArray(d.alertas) ? d.alertas : []);
   atualizarGauge(d.eficiencia);
 }
@@ -206,27 +209,29 @@ function atualizarComparacao(d) {
 
 function climaAntigo(clima) {
   const status = clima?.meteorologia;
-  return !!status?.stale || Date.now() - Date.parse(status?.fetchedAt) >= 600000 ||
+  return !!status?.stale || Date.now() >= Date.parse(status?.nextScheduledAt) ||
     Date.now() - Date.parse(clima?.observedAt) >= 1800000;
 }
 
 function horarioClima(c) {
   const horario = c?.hora_local?.split("T");
   if (horario?.length === 2) return horario[0].split("-").reverse().join("/") + " às " + horario[1];
-  if (c?.meteorologia?.fetchedAt) {
-    return "consulta de " + new Date(c.meteorologia.fetchedAt).toLocaleString("pt-BR", { timeZone: fusoInstalacao });
+  if (c?.observedAt) {
+    return new Date(c.observedAt).toLocaleString("pt-BR", { timeZone: fusoInstalacao });
   }
   return "horário da observação indisponível";
 }
 
-function atualizarEstadoClimaDash(c) {
-  const antigo = climaAntigo(c);
-  textoEm("weather-observation", c ? (antigo ? "· Dados antigos · " : "· ") + horarioClima(c) : "");
+function atualizarEstadoClimaDash(c, status = c?.meteorologia) {
+  const antigo = climaAntigo(c) || status?.stale;
+  textoEm("weather-observation", c ? "Observação: " + horarioClima(c) : "");
+  const presentation = window.EcoFlowSolar?.scheduleText(status, fusoInstalacao, "Última atualização");
+  textoEm("weather-schedule", presentation?.join(" · ") || (antigo ? "Dados antigos." : ""));
   document.getElementById("dash-weather-retry").hidden = !!c && !antigo;
 }
 
-function atualizarClimaDash(c) {
-  atualizarEstadoClimaDash(c);
+function atualizarClimaDash(c, status) {
+  atualizarEstadoClimaDash(c, status);
   if (!c) {
     document.getElementById("clima-icon").replaceChildren();
     textoEm("dash-city", "");
@@ -882,7 +887,6 @@ function initManutencoes(aoListarDispositivos) {
 function initPrevisao() {
   let cidadeSelecionada = null;
   let climaCarregado = false;
-  let observacaoInstalacao;
   let geracaoHoraChart, impactoChart, chartLocation;
   let requisicaoAtual = 0;
   let carregando = false;
@@ -931,7 +935,6 @@ function initPrevisao() {
       if (!Array.isArray(d.previsao)) throw new Error("Resposta de clima inválida");
       if (!cidade) { usarFuso(d.timezone); textoEm("shell-site",d.instalacao_nome || "Instalação solar"); }
       const clima = d.origem === "simulated" && !cidade ? d.clima_observado : d.clima;
-      observacaoInstalacao = cidade ? null : clima;
       const local = clima?.cidade || d.cidade || cidade?.nome || "Local da instalação";
       const locationKey = JSON.stringify([local, d.lat, d.lon]);
       const mudouLocal = chartLocation !== locationKey;
@@ -970,8 +973,11 @@ function initPrevisao() {
       climaCarregado = true;
       cidadeSelecionada = cidade ? { nome:d.cidade || cidade.nome, lat:d.lat, lon:d.lon } : null;
       if (!clima) document.getElementById("weather-retry").hidden = false;
-      textoEm("ultima-atualizacao", clima ? (climaAntigo(clima) ? "Dados antigos · " : "Atualizado: ") +
-        horarioClima(clima) : "Clima indisponível.");
+      const schedule = window.EcoFlowSolar?.scheduleText(cidade ? clima?.meteorologia : d.meteorologia,
+        fusoInstalacao, "Última atualização") || [];
+      textoEm("ultima-atualizacao", [clima ? "Observação: " + horarioClima(clima) : "Clima indisponível.", ...schedule].join(" · "));
+      textoEm("forecast-weather-schedule", cidade ? "" : (window.EcoFlowSolar?.scheduleText(d.previsao_meteorologia,
+        fusoInstalacao, "Previsão atualizada") || []).join(" · "));
     } catch(e) {
       if (requisicao === requisicaoAtual) {
         document.getElementById("weather-retry").hidden = false;
@@ -988,15 +994,7 @@ function initPrevisao() {
   }
 
   document.getElementById("cidade-instalacao").addEventListener("click", () => carregarDados(null));
-  document.getElementById("weather-retry").addEventListener("click", async () => {
-    const escolha = cidadeSelecionada;
-    if (!escolha) {
-      const versao = requisicaoAtual;
-      try { await requestJSON("/api/clima"); } catch { /* carregarDados também atualiza o estado da página. */ }
-      if (versao !== requisicaoAtual) return;
-    }
-    carregarDados(escolha,true);
-  });
+  document.getElementById("weather-retry").addEventListener("click", () => carregarDados(cidadeSelecionada, true));
 
   function renderClima(c) {
     if (!c) return;
@@ -1237,14 +1235,7 @@ window.buscarCidade = async function() {
 };
 
   carregarDados();
-  setInterval(() => { if (!carregando) carregarDados(); }, 10 * 60 * 1000);
-  setInterval(() => {
-    if (document.hidden || cidadeSelecionada || carregando || !climaCarregado) return;
-    if (!observacaoInstalacao || climaAntigo(observacaoInstalacao)) {
-      if (observacaoInstalacao) textoEm("ultima-atualizacao", "Dados antigos · " + horarioClima(observacaoInstalacao));
-      carregarDados();
-    }
-  }, 60000);
+  setInterval(() => { if (!document.hidden && !cidadeSelecionada && !carregando) carregarDados(); }, 60000);
 }
 
 // ══════════════════════════════════════════════════════

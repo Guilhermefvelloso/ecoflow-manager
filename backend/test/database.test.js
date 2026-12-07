@@ -200,9 +200,49 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     const solar = { endAt: "2026-11-16T12:00:00.000Z", kind: "forecast", generatedAt: "2026-11-16T08:00:00.000Z",
       powerW: 850, irradiance: 1000, assumptions: { source: "estimated", version: 1 } };
     await repository.saveSolar(defaults.installationId, [solar]);
-    assert.deepEqual(await migrate(pool), ["003_weather_cache.sql"]);
+    await fs.copyFile(path.join(__dirname, "../migrations/003_weather_cache.sql"),
+      path.join(previousMigrations, "003_weather_cache.sql"));
+    assert.deepEqual(await migrate(pool, { directory: previousMigrations }), ["003_weather_cache.sql"]);
+    const legacySite = await repository.createInstallation({ name: "Clima legado", latitude: -22, longitude: -43, installedPowerW: 2400 });
+    const legacyKey = JSON.stringify([legacySite.latitude, legacySite.longitude, legacySite.timezone, legacySite.name]);
+    const legacyWeather = { climate: { temperatura: 21 }, forecast: Array.from({ length: 7 }, () => ({})),
+      fetchedAt: "2026-12-07T12:03:00.000Z" };
+    await repository.saveWeather(legacySite.id, legacyKey, legacyWeather);
+    assert.deepEqual(await migrate(pool), ["004_weather_schedule.sql"]);
+    assert.deepEqual(await repository.loadWeather(legacySite.id, legacyKey), legacyWeather);
     assert.deepEqual(await migrate(pool), []);
     assert.deepEqual(await repository.latestSolar(defaults.installationId), [solar]);
+    await t.test("lease PostgreSQL impede duplicação e persiste Retry-After entre conexões", async () => {
+      const date = time => new Date(time).toISOString();
+      const now = Date.parse("2026-12-07T12:15:00Z");
+      const base = [legacySite.id, "climate", legacyKey, date(now)];
+      const contenders = await Promise.all([
+        repository.claimWeatherJob(...base, date(now)),
+        repository.claimWeatherJob(...base, date(now)),
+      ]);
+      const winner = contenders.filter(Boolean);
+      assert.equal(winner.length, 1);
+      assert.equal(await repository.finishWeatherJob(legacySite.id, "climate", randomUUID(), { completedSlot: date(now) }), false);
+      assert.equal(await repository.finishWeatherJob(legacySite.id, "climate", winner[0].leaseToken, {
+        retryAt: date(now + 180000), failure: "rate_limited", failures: 1,
+      }), true);
+      const renewedPool = new Pool({ connectionString: url, options: "-c search_path=" + schema, max: 1 });
+      const reopened = createPostgresRepository(renewedPool);
+      try {
+        assert.equal(await reopened.claimWeatherJob(...base, date(now + 179999)), null);
+        const resumed = await reopened.claimWeatherJob(...base, date(now + 180000));
+        assert.equal(resumed.failures, 1);
+        assert.equal(await reopened.finishWeatherJob(legacySite.id, "climate", resumed.leaseToken, {
+          completedSlot: date(now), fetchedAt: date(now + 180000), payload: { temperatura: 23 },
+        }), true);
+        assert.equal(await repository.claimWeatherJob(...base, date(now + 181000)), null);
+        const [snapshot] = await repository.loadWeatherJobs(legacySite.id, legacyKey);
+        assert.deepEqual(snapshot.payload, { temperatura: 23 });
+        assert.equal(snapshot.retryAt, null);
+      } finally {
+        await reopened.close();
+      }
+    });
     await t.test("lote parcial preserva histórico válido e atualização posterior preenche a lacuna", async () => {
       const { calculate, model } = require("../src/services/solar");
       const site = await repository.createInstallation({
@@ -255,11 +295,14 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
       let weatherCalls = 0;
       const createRuntime = async () => {
         const runtime = createEcoflowServer({ config, repository, logger: { error() {} }, weatherClient: {
-          async getWeather() {
+          async getCurrent() {
             weatherCalls++;
             if (unavailable) throw new Error("Open-Meteo indisponível.");
-            return { clima: { temperatura: temperature },
-              previsao: Array.from({ length: 7 }, (_, day) => ({ data: `${day + 1}/12` })) };
+            return { temperatura: temperature, observedAt: new Date().toISOString() };
+          },
+          async getForecast() {
+            if (unavailable) throw new Error("Previsão indisponível.");
+            return Array.from({ length: 7 }, (_, day) => ({ data: `${day + 1}/12` }));
           },
         } });
         await runtime.initialize();
@@ -269,6 +312,9 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
       let service = await createRuntime();
       try {
         assert.equal((await fetch(service.base + "/api/health")).status, 200);
+        assert.equal(await (await fetch(service.base + "/api/clima")).json(), null);
+        assert.equal(weatherCalls, 0);
+        await service.runtime.refreshMeteorology();
         const initialClimate = await (await fetch(service.base + "/api/clima")).json();
         assert.equal(initialClimate.temperatura, 24);
         assert.equal(initialClimate.meteorologia.stale, false);
@@ -315,9 +361,11 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         await service.runtime.close();
         pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 2 });
         repository = createPostgresRepository(pool);
-        await pool.query("UPDATE weather_snapshots SET fetched_at=now() - interval '11 minutes'");
+        const restartTime = Date.now() + 7 * 3600000;
+        apiTest.mock.timers.enable({ apis: ["Date"], now: restartTime });
         unavailable = true;
         service = await createRuntime();
+        await service.runtime.refreshMeteorology();
         const stale = await (await fetch(service.base + "/api/clima")).json();
         assert.equal(stale.temperatura, 24);
         assert.equal(stale.meteorologia.stale, true);
@@ -327,13 +375,8 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         assert.equal((await staleForecast.json()).length, 7);
         unavailable = false;
         temperature = 26;
-        apiTest.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() + 32000 });
-        service.runtime.startBackgroundTasks();
-        apiTest.mock.timers.tick(5000);
-        for (let tries = 0; tries < 40; tries++) {
-          if ((await pool.query("SELECT climate->>'temperatura' AS temperature FROM weather_snapshots")).rows[0].temperature === "26") break;
-          await new Promise(resolve => setTimeout(resolve, 25));
-        }
+        apiTest.mock.timers.setTime(restartTime + 35000);
+        await service.runtime.refreshMeteorology();
         const recovered = await (await fetch(service.base + "/api/clima")).json();
         assert.equal(recovered.temperatura, 26);
         assert.equal(recovered.meteorologia.stale, false);

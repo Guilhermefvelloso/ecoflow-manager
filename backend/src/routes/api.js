@@ -43,7 +43,6 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
 
   app.get("/api/dados", asyncRoute(async (req, res) => {
     const { installationId, source } = select(req);
-    if (config.onRender) void monitoring.ensureWeather();
     res.json(await monitoring.snapshot(installationId, source));
   }));
 
@@ -81,8 +80,11 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     app.get(`/api/${route}`, asyncRoute(async (req, res) => {
       const { installationId } = select(req, [], { source: false });
       const result = await monitoring.weather(installationId, field === "previsao");
-      res.set("X-Weather-Stale", String(result.meteorologia.stale));
-      if (result.meteorologia.fetchedAt) res.set("X-Weather-Fetched-At", result.meteorologia.fetchedAt);
+      const status = field === "previsao" ? result.previsao_meteorologia : result.meteorologia;
+      res.set("X-Weather-Stale", String(status.stale));
+      if (status.fetchedAt) res.set("X-Weather-Fetched-At", status.fetchedAt);
+      res.set("X-Weather-Next-At", status.nextScheduledAt);
+      if (status.retryAt) res.set("X-Weather-Retry-At", status.retryAt);
       res.json(result[field]);
     }));
   }
