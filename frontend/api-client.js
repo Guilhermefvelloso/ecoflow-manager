@@ -11,7 +11,8 @@
     const controller = new AbortController();
     const timeout = global.setTimeout(() => controller.abort(), local ? 15000 : 90000);
     try {
-      const response = await global.fetch(baseURL + path, { ...options, signal:controller.signal });
+      const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+      const response = await global.fetch(baseURL + path, { ...options, signal });
       if (!response.ok) {
         const error = new Error("Não foi possível concluir a solicitação à API.");
         error.status = response.status;

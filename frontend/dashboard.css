@@ -1,4 +1,4 @@
-/* Visão geral */
+/* Painel energético */
 .dash-intro,.dash-actions,.dash-tile-heading,.dash-button,.history-meta,.dash-link,.solar-factor>div,.alert-audio { display:flex; align-items:center; gap:10px; }
 .dash-intro,.dash-tile-heading,.solar-factor>div,.history-meta { justify-content:space-between; }
 .dash-intro { flex-wrap:wrap; margin-bottom:24px; }
@@ -8,13 +8,8 @@
 .dash-actions { flex-wrap:wrap; }
 .dash-connection { font-size:.78rem; color:var(--text2); }
 .dash-connection::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:currentColor; margin-right:7px; }
-.dash-simulation { position:relative; }
-.dash-button,.dash-menu button { background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:10px; min-height:42px; padding:8px 12px; font-size:.85rem; }
+.dash-button { background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:10px; min-height:42px; padding:8px 12px; font-size:.85rem; }
 .dash-button:hover { border-color:var(--verde); }
-.dash-chevron { width:14px; }
-.dash-menu { position:absolute; right:0; top:calc(100% + 5px); width:188px; padding:5px; border:1px solid var(--border); border-radius:12px; background:var(--bg2); box-shadow:var(--shadow); z-index:5; }
-.dash-menu button { width:100%; text-align:left; border:0; }
-.dash-menu button:hover { background:var(--bg3); }
 .dash-grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:16px; }
 .dash-tile { min-width:0; padding:clamp(18px,2vw,28px); border-radius:20px; border:1px solid var(--border); background:var(--bg2); box-shadow:var(--shadow); animation:fadeUp .28s ease both; }
 .dash-tile h2 { font-weight:620; font-size:clamp(1.08rem,1.55vw,1.38rem); line-height:1.22; letter-spacing:-.032em; }
@@ -77,9 +72,6 @@
 .alerts-tile .alert-list,.panels-tile .panel-grid { margin:14px 0; }
 .alert-audio input { accent-color:var(--verde); }
 
-[data-theme="light"] .power-tile { background:radial-gradient(ellipse at 85% 10%,#b9d9cc,transparent 68%),#e0eee2; color:#153b32; border-color:#bbd5c7; }
-[data-theme="light"] .power-tile :is(.power-state,.power-source,.power-reading>span,.power-sensors dt,.power-label .icon) { color:#375f52; }
-[data-theme="light"] .power-sensors { border-color:#b4ccbe; }
 @media(max-width:1100px) { .power-tile,.history-tile,.energy-tile { grid-column:span 7; } .climate-tile,.nominal-tile,.alerts-tile { grid-column:span 5; } }
 @media(max-width:900px) and (min-width:781px), (max-width:680px) { .dash-grid>* { grid-column:1/-1; } .power-face { min-height:132px; } }
 @media(max-width:420px) { .dash-grid { gap:12px; } .dash-intro { align-items:flex-start; } .power-reading strong { font-size:3.1rem; } .dash-tile { padding:16px; } .power-face { min-height:117px; } .pv-illustration { width:42%; } .energy-readings { gap:12px; } }

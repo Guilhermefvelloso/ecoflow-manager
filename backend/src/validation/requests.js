@@ -71,4 +71,35 @@ function maintenance(body, installationId) {
   return { installationId, description, performedAt: date,
     deviceId: body.deviceId === undefined || body.deviceId === null ? null : uuid(body.deviceId) };
 }
-module.exports = { UUID, SOURCES, uuid, record, text, number, iso, ingestion, selection, historyOptions, maintenance };
+function installationSettings(body) {
+  record(body, ["name", "timezone", "latitude", "longitude", "panelCount", "panelPowerWp",
+    "tiltDeg", "azimuthDeg", "performanceRatio", "tariffPerKwh", "investment", "settingsRevision"]);
+  const name = text(body.name, 120);
+  const timezone = text(body.timezone, 64);
+  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+$|^UTC$/.test(timezone) || /[\x00-\x1f\x7f]/.test(name)) {
+    throw httpError(400, "Informe um nome simples e um fuso IANA válido.");
+  }
+  try { new Intl.DateTimeFormat("pt-BR", { timeZone: timezone }); }
+  catch { throw httpError(400, "Fuso horário inválido."); }
+  const pair = (a, b, message) => {
+    if ((body[a] === null) !== (body[b] === null)) throw httpError(400, message);
+  };
+  pair("panelCount", "panelPowerWp", "Informe a quantidade e a potência por placa juntas.");
+  pair("tiltDeg", "azimuthDeg", "Informe a inclinação e o azimute juntos.");
+  const whole = (value, min, max) => {
+    if (!Number.isInteger(value)) throw httpError(400, "Informe um número inteiro.");
+    return number(value, min, max);
+  };
+  return {
+    name, timezone, latitude: number(body.latitude, -90, 90), longitude: number(body.longitude, -180, 180),
+    panelCount: body.panelCount === null ? null : whole(body.panelCount, 1, 100000),
+    panelPowerWp: body.panelPowerWp === null ? null : number(body.panelPowerWp, 1, 10000),
+    tiltDeg: body.tiltDeg === null ? null : number(body.tiltDeg, 0, 90),
+    azimuthDeg: body.azimuthDeg === null ? null : number(body.azimuthDeg, -180, 180),
+    performanceRatio: number(body.performanceRatio, 0.0001, 1),
+    tariffPerKwh: number(body.tariffPerKwh, 0, 10000),
+    investment: number(body.investment, 0, 10000000000000),
+    settingsRevision: whole(body.settingsRevision, 0, 2147483646),
+  };
+}
+module.exports = { UUID, SOURCES, uuid, record, text, number, iso, ingestion, selection, historyOptions, maintenance, installationSettings };

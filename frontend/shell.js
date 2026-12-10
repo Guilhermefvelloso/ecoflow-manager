@@ -6,10 +6,10 @@
   const systemLight = matchMedia("(prefers-color-scheme: light)");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const pages = [
-    ["index.html", "Visão geral", "overview"], ["geracao.html", "Geração", "zap"],
+    ["index.html", "Painel energético", "overview"], ["geracao.html", "Geração", "zap"],
     ["paineis.html", "Painéis e dispositivos", "panels"], ["previsao.html", "Clima e previsão", "weather"],
     ["economia.html", "Economia", "savings"], ["relatorios.html", "Relatórios", "report"],
-    ["configuracoes.html", "Configurações", "settings"]
+    ["configuracoes.html", "Minha instalação", "homeSolar"]
   ];
   const page = pages.find(([file]) => location.pathname.endsWith("/" + file)) || pages[0];
   // Preserve bookmarks from the earlier single-dashboard navigation.
@@ -24,6 +24,49 @@
   function rail() { return preference("ecoflow-rail") || (compact.matches ? "closed" : "open"); }
   root.dataset.theme = theme();
   root.dataset.rail = rail();
+  function followSystemTheme(refresh) {
+    systemLight.addEventListener("change", () => {
+      if (preference("tema")) return;
+      root.dataset.theme = theme();
+      refresh?.();
+    });
+  }
+  const chartColors = {
+    genChart: ({green}) => [{borderColor:green, backgroundColor:green}],
+    performanceChart: ({green}) => [{backgroundColor:green}],
+    painelBarChart: ({green}) => [{backgroundColor:green}],
+    painelPieChart: ({green,gold,red,neutral}) => [{backgroundColor:[green,gold,red,neutral]}],
+    geracaoMensalChart: ({green,blue,gold,violet}, datasets) => datasets.map((_, index) => {
+      const color = [green,blue,gold,violet][index % 4];
+      return {borderColor:color, backgroundColor:color};
+    }),
+    roiChart: ({green,red}) => [{borderColor:red}, {borderColor:green, backgroundColor:green + "16"}]
+  };
+  const originalChartColors = new WeakMap();
+  function applyChartColors(chart, token) {
+    const colors = chartColors[chart.canvas.id];
+    if (!colors) return;
+    const datasets = chart.data.datasets;
+    if (root.dataset.theme !== "light") {
+      for (const dataset of datasets) {
+        Object.assign(dataset, originalChartColors.get(dataset));
+        originalChartColors.delete(dataset);
+      }
+      return;
+    }
+    const palette = {
+      green: token("--verde"), blue: token("--blue"), gold: token("--chart-gold"),
+      red: token("--red"), violet: token("--chart-violet"), neutral: token("--chart-neutral")
+    };
+    colors(palette, datasets).forEach((color, index) => {
+      const dataset = datasets[index];
+      if (!dataset) return;
+      if (!originalChartColors.has(dataset)) {
+        originalChartColors.set(dataset, Object.fromEntries(Object.keys(color).map(key => [key, dataset[key]])));
+      }
+      Object.assign(dataset, color);
+    });
+  }
   const icon = name => '<svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#' + name + '"/></svg>';
   function nav(items) {
     return items.map(([file, label, glyph]) => '<a href="' + file + '" title="' + label + '"' +
@@ -31,19 +74,33 @@
   }
   document.addEventListener("DOMContentLoaded", () => {
     const shell = document.getElementById("app-shell");
-    if (!shell) return;
+    if (!shell) {
+      followSystemTheme();
+      return;
+    }
     shell.innerHTML = '<a class="ef-skip" href="#conteudo">Pular para o conteúdo</a>' +
       '<aside class="ef-sidebar" id="ef-nav" aria-label="Navegação principal"><div class="ef-brandrow"><a class="ef-brand" href="apresentacao.html" aria-label="EcoFlow Manager — apresentação">' +
       '<b>' + icon("brand") + '</b><span>EcoFlow<small>Manager <em>4.0</em></small></span></a><button class="ef-close ef-iconbtn" aria-label="Fechar menu">' + icon("close") + '</button></div>' +
       '<nav><p>Monitoramento solar</p>' + nav(pages) + '</nav>' +
       '<div class="ef-bottom">' +
+      '<button class="ef-preferences" type="button" title="Preferências" aria-haspopup="dialog" aria-controls="ef-preferences-dialog">' + icon("preferences") + '<span>Preferências</span></button>' +
       '<button class="ef-collapse" aria-controls="ef-nav">' + icon("collapse") + '<span>Recolher menu</span></button></div></aside>' +
       '<div class="ef-overlay" hidden></div><header class="ef-bar"><button class="ef-open ef-iconbtn" aria-label="Abrir navegação" aria-controls="ef-nav" aria-expanded="false">' + icon("menu") + '</button>' +
       '<div class="ef-crumb">' + icon("pin") + '<span id="shell-site">Instalação solar</span><time></time></div>' +
-      '<div class="ef-tools"><button class="ef-iconbtn" id="theme-toggle"></button></div></header>';
+      '<div class="ef-tools"><button class="ef-iconbtn" id="theme-toggle"></button></div></header>' +
+      '<dialog id="ef-preferences-dialog" aria-labelledby="ef-preferences-title"><form id="interface-settings" method="dialog">' +
+      '<header><h2 id="ef-preferences-title">Preferências</h2><button class="ef-iconbtn" type="submit" aria-label="Fechar preferências">' + icon("close") + '</button></header>' +
+      '<label>Aparência<select name="appearance" autofocus><option value="">Automático</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label>' +
+      '<label>Menu no desktop<select name="navigation"><option value="">Adaptar à tela</option><option value="open">Expandido</option><option value="closed">Recolhido</option></select></label>' +
+      '<label>Som dos alertas<select name="sound"><option value="off">Desativado</option><option value="on">Ativado</option></select></label>' +
+      '<p id="preference-feedback" role="status"></p></form></dialog>';
     const el = selector => shell.querySelector(selector);
     const drawer = el(".ef-sidebar"), opener = el(".ef-open"), closer = el(".ef-close");
     const collapse = el(".ef-collapse"), themeButton = el("#theme-toggle");
+    const preferences = el(".ef-preferences"), preferencesDialog = el("#ef-preferences-dialog");
+    const settings = el("#interface-settings");
+    const { appearance, navigation, sound } = settings.elements;
+    const alertSound = document.getElementById("alert-sound");
     function showSiteDate(timeZone) {
       const date = new Date();
       const time = el("time");
@@ -58,8 +115,7 @@
     showSiteDate("America/Sao_Paulo");
     function refreshTheme() {
       const light = root.dataset.theme === "light";
-      const appearance = document.querySelector("#interface-settings select[name=appearance]");
-      if (appearance) appearance.value = preference("tema") || "";
+      appearance.value = preference("tema") || "";
       themeButton.innerHTML = icon(light ? "moon" : "sun");
       themeButton.title = light ? "Ativar tema escuro" : "Ativar tema claro";
       themeButton.setAttribute("aria-label", themeButton.title);
@@ -77,9 +133,10 @@
         const token = name => style.getPropertyValue(name).trim();
         const options = chart.options, label = token("--text2");
         const estimated = ["geracaoHoraChart", "climaGeracaoChart"].includes(chart.canvas.id);
+        applyChartColors(chart, token);
         if (estimated) chart.data.datasets.forEach(dataset => {
           dataset.borderColor = token("--amber");
-          dataset.backgroundColor = token("--amber") + "aa";
+          dataset.backgroundColor = root.dataset.theme === "light" ? token("--chart-gold") : token("--amber") + "aa";
           dataset.hoverBackgroundColor = token("--amber");
           dataset.borderRadius = 5;
         });
@@ -108,38 +165,40 @@
       save("tema", root.dataset.theme);
       refreshTheme();
     };
-    systemLight.addEventListener("change", () => { if (!preference("tema")) { root.dataset.theme = theme(); refreshTheme(); } });
+    followSystemTheme(refreshTheme);
     function syncRail() {
       root.dataset.rail = rail();
-      const navigation = document.querySelector("#interface-settings select[name=navigation]");
-      if (navigation) navigation.value = preference("ecoflow-rail") || "";
+      navigation.value = preference("ecoflow-rail") || "";
       collapse.title = rail() === "open" ? "Recolher menu" : "Expandir menu";
+      collapse.querySelector("span").textContent = collapse.title;
       collapse.setAttribute("aria-label", collapse.title);
       collapse.setAttribute("aria-expanded", String(rail() === "open"));
     }
     syncRail();
-    const settings = document.getElementById("interface-settings");
-    const sound = document.getElementById("alert-sound") || settings?.elements.sound;
-    if (sound) {
-      sound.checked = preference("ecoflow-alert-sound") === "on";
-      sound.addEventListener("change", () => save("ecoflow-alert-sound", sound.checked ? "on" : "off"));
+    function syncSound() {
+      sound.value = preference("ecoflow-alert-sound") === "on" ? "on" : "off";
+      if (alertSound) alertSound.checked = sound.value === "on";
     }
-    if (settings) {
-      const { appearance, navigation } = settings.elements;
-      appearance.value = preference("tema") || "";
-      navigation.value = preference("ecoflow-rail") || "";
-      settings.onchange = () => {
-        save("tema", appearance.value);
-        save("ecoflow-rail", navigation.value);
-        root.dataset.theme = theme();
-        refreshTheme(); syncRail();
-        document.getElementById("preference-feedback").textContent = "Preferências aplicadas.";
-      };
-      window.EcoFlowAPI.requestJSON("/api/instalacoes").then(result => {
-        const site = result.data[0];
-        if (site) { el("#shell-site").textContent = site.name; showSiteDate(site.timezone); }
-      }).catch(() => {});
-    }
+    syncSound();
+    alertSound?.addEventListener("change", () => { save("ecoflow-alert-sound", alertSound.checked ? "on" : "off"); syncSound(); });
+    settings.onchange = event => {
+      const field = event.target;
+      if (field === appearance) { save("tema", field.value); root.dataset.theme = theme(); refreshTheme(); }
+      if (field === navigation) { save("ecoflow-rail", field.value); syncRail(); }
+      if (field === sound) { save("ecoflow-alert-sound", field.value); syncSound(); }
+      el("#preference-feedback").textContent = "Preferências aplicadas.";
+    };
+    preferences.onclick = () => {
+      if (mobile.matches) setDrawer(false);
+      el("#preference-feedback").textContent = "";
+      preferencesDialog.showModal();
+    };
+    preferencesDialog.addEventListener("close", () => (mobile.matches ? opener : preferences).focus());
+    addEventListener("storage", event => {
+      if (event.key === "tema" || event.key === null) { root.dataset.theme = theme(); refreshTheme(); }
+      if (event.key === "ecoflow-rail" || event.key === null) syncRail();
+      if (event.key === "ecoflow-alert-sound" || event.key === null) syncSound();
+    });
     collapse.onclick = () => { save("ecoflow-rail", rail() === "open" ? "closed" : "open"); syncRail(); };
     compact.addEventListener("change", syncRail);
     function setDrawer(open) {

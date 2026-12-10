@@ -3,15 +3,40 @@ const { weatherSchedule } = require("./weather-schedule");
 
 const HOST = "api.open-meteo.com";
 const OBSERVATION_MAX_AGE = 30 * 60000;
+const EXTRA_INTERVAL = 15000;
+const SCHEDULE_OVERLAP = 5 * 60000;
+const REGION_RETENTION = 48 * HOUR;
+const FRESHNESS = { climate: 15 * 60000, forecast: 6 * HOUR, solar: 6 * HOUR };
 const JOBS = ["climate", "forecast", "solar", "history"];
 const iso = time => new Date(time).toISOString();
 const stamp = value => Date.parse(value) || 0;
-const keyFor = site => JSON.stringify([site.latitude, site.longitude, site.timezone, site.name]);
+const extraRetryAt = row => row ? Math.min(stamp(row.retryAt), stamp(row.touchedAt) + EXTRA_INTERVAL) : 0;
+function keysFor(site) {
+  const location = JSON.stringify([site.latitude, site.longitude, site.timezone]);
+  const { latitude, longitude, tilt, azimuth } = model(site);
+  return { climate: location, forecast: location, solar: JSON.stringify([latitude, longitude, tilt, azimuth]), history: "[]", extra: "[]" };
+}
+function changeFor(site, job) {
+  return Math.max(job === "solar" ? 0 : stamp(site.weatherChangedAt),
+    ["solar", "history"].includes(job) ? stamp(site.geometryChangedAt) : 0);
+}
+const administrative = (site, job, fetchedAt) => job !== "history" && changeFor(site, job) > stamp(fetchedAt);
+function fresh(job, row, now, today) {
+  if (!row || now - stamp(row.fetchedAt) >= FRESHNESS[job]) return false;
+  if (job === "solar") return stamp(row.validThrough) > now;
+  if (!row.payload) return false;
+  if (job === "climate") return now - stamp(row.payload.observedAt) < OBSERVATION_MAX_AGE;
+  if (job === "forecast" && row.payload[0]?.date_iso) return row.payload.filter(day => day.date_iso > today).length === 7;
+  return true;
+}
 const local = site => ({ lat: site.latitude, lon: site.longitude, cidade: site.name, timezone: site.timezone });
 
-function compatibleForecast(stored, expected) {
-  return stored.filter(row => row.kind === "forecast" &&
-    Object.entries(expected).every(([key, value]) => row.assumptions[key] === value));
+function geometryOf({ latitude, longitude, tilt, azimuth, radiation }) {
+  return { latitude, longitude, tilt, azimuth, radiation };
+}
+
+function reproject(row, assumptions) {
+  return { ...row, powerW: assumptions.installedPowerW * row.irradiance / 1000 * assumptions.ratio, assumptions };
 }
 
 function solarPeriod(site, now) {
@@ -24,51 +49,68 @@ function solarPeriod(site, now) {
 function createInstallationWeather({ repository, weatherClient, logger, clock = () => Date.now() }) {
   let running;
   let forecastEstimates;
+  let lastCleanup = 0;
 
-  async function state(site) {
-    const key = keyFor(site);
+  async function state(site, includeSolar = false) {
+    const keys = keysFor(site);
     const [saved, block] = await Promise.all([
-      repository.loadWeatherJobs(site.id, key),
+      repository.loadWeatherJobs(site.id, [...new Set(Object.values(keys))], includeSolar),
       repository.loadWeatherBackoff(HOST),
     ]);
-    const jobs = Object.fromEntries(saved.map(row => [row.job, row]));
-    const legacy = jobs.climate?.payload && jobs.forecast?.payload ? null : await repository.loadWeather(site.id, key);
+    const jobs = Object.fromEntries(saved.filter(row => JSON.stringify(row.locationKey) === keys[row.job]).map(row => [row.job, row]));
+    if (jobs.extra) jobs.extra.retryAt = iso(extraRetryAt(jobs.extra));
+    const legacy = jobs.climate?.payload && jobs.forecast?.payload ? null : await repository.loadWeather(site.id, keys.climate);
     return { jobs, block, legacy };
   }
 
-  function status(row, slot, fetchedAt, block, now, extraStale = false) {
-    const overdue = row?.completedSlot ? stamp(row.completedSlot) < slot.slot : stamp(fetchedAt) < slot.slot;
+  function status(site, job, schedule, jobs, fetchedAt, block, now, extraStale = false) {
+    const row = jobs[job], slot = schedule.jobs[job];
+    const extra = administrative(site, job, fetchedAt);
+    const reusable = extra && fresh(job, row, now, schedule.today);
+    const pending = extra && !reusable;
+    const overdue = stamp(row?.completedSlot || fetchedAt) < slot.slot && !reusable;
     const stale = !fetchedAt || overdue || extraStale;
-    const retryAt = Math.max(stamp(row?.retryAt), stale ? stamp(block?.retryAt) : 0);
+    const retryAt = stale ? Math.max(stamp(row?.retryAt), stamp(block?.retryAt), pending ? stamp(jobs.extra?.retryAt) : 0) : 0;
     return {
       source: "Open-Meteo", fetchedAt, stale,
       nextScheduledAt: iso(slot.next),
       retryAt: retryAt > now ? iso(retryAt) : null,
       status: stale && retryAt > now && (row?.failure === "rate_limited" || stamp(block?.retryAt) > now) ? "rate_limited"
-        : row?.failure ? "failed" : !fetchedAt ? "unavailable" : stale ? "delayed" : "ready",
+        : row?.failure && stale ? "failed" : pending ? "awaiting_compatible" : !fetchedAt ? "unavailable" : stale ? "delayed" : "ready",
+      ...(pending ? { awaitingCompatible: true } : {}),
     };
   }
 
+  async function regionalSolar(site, job) {
+    const assumptions = model(site);
+    if (!job?.payload) return (await repository.latestSolar(site.id, geometryOf(assumptions))).map(row => reproject(row, assumptions));
+    return job.payload.map(([endAt, irradiance]) => ({
+      endAt, irradiance, kind: "forecast", generatedAt: job.fetchedAt,
+      powerW: assumptions.installedPowerW * irradiance / 1000 * assumptions.ratio, assumptions,
+    }));
+  }
+
   async function read(site, includeEstimates = false) {
-    const { jobs, block, legacy } = await state(site);
+    const { jobs, block, legacy } = await state(site, includeEstimates);
     const now = clock();
-    const { jobs: slots, today } = weatherSchedule(site.timezone, now);
+    const schedule = weatherSchedule(site.timezone, now);
+    const { today } = schedule;
     const climate = jobs.climate?.payload ?? legacy?.climate;
     const forecast = jobs.forecast?.payload ?? legacy?.forecast ?? [];
     const observedAt = climate?.observedAt ?? null;
     const meteorologia = {
-      ...status(jobs.climate, slots.climate, jobs.climate?.fetchedAt ?? legacy?.fetchedAt ?? null, block, now,
+      ...status(site, "climate", schedule, jobs, jobs.climate?.fetchedAt ?? legacy?.fetchedAt ?? null, block, now,
         now - stamp(observedAt) >= OBSERVATION_MAX_AGE),
       observedAt,
     };
-    const forecastStatus = status(jobs.forecast, slots.forecast,
+    const forecastStatus = status(site, "forecast", schedule, jobs,
       jobs.forecast?.fetchedAt ?? legacy?.fetchedAt ?? null, block, now);
     let previsao = forecast.filter(day => !day.date_iso || day.date_iso > today);
     if (includeEstimates && previsao.length && weatherClient.getSolar) {
       const assumptions = model(site);
-      const version = JSON.stringify([site.id, assumptions, today, jobs.solar?.fetchedAt]);
+      const version = JSON.stringify([site.id, assumptions, site.timezone, today, jobs.solar?.fetchedAt]);
       if (forecastEstimates?.version !== version) {
-        const rows = compatibleForecast(await repository.latestSolar(site.id), assumptions);
+        const rows = await regionalSolar(site, jobs.solar);
         const { days } = summarize(rows, site, now);
         forecastEstimates = { version, byDate: new Map(days.map(day => [day.date, day.energyKWh])) };
       }
@@ -77,9 +119,10 @@ function createInstallationWeather({ repository, weatherClient, logger, clock = 
         { ...day, geracao_est: byDate.get(day.date_iso), geracao_origem: "estimated" } : day);
     }
     return {
-      clima: climate ? { ...climate, meteorologia } : null,
+      clima: climate ? { ...climate, cidade: site.name, meteorologia } : null,
       previsao,
       meteorologia, previsao_meteorologia: forecastStatus,
+      solarWeatherVersion: [jobs.solar?.fetchedAt ?? null, jobs.solar?.failure ?? null, jobs.solar?.retryAt ?? null, block?.retryAt ?? null],
     };
   }
 
@@ -87,44 +130,53 @@ function createInstallationWeather({ repository, weatherClient, logger, clock = 
     const now = clock();
     const expected = model(site);
     const { historySince } = solarPeriod(site, now);
-    const [stored, history, { jobs, block }] = await Promise.all([
-      repository.latestSolar(site.id),
-      repository.solarHistory(site.id, expected, iso(historySince)),
-      state(site),
+    const geometry = geometryOf(expected);
+    const [history, { jobs, block }] = await Promise.all([
+      repository.solarHistory(site.id, null, iso(historySince)),
+      state(site, true),
     ]);
-    const forecast = compatibleForecast(stored, expected);
-    const rows = new Map(forecast.map(row => [row.endAt, row]));
-    for (const row of history) rows.set(row.endAt, row);
+    const forecast = await regionalSolar(site, jobs.solar);
     const generatedAt = forecast[0]?.generatedAt ?? null;
-    const schedule = weatherSchedule(site.timezone, now).jobs;
-    const meteorologia = status(jobs.solar, schedule.solar, generatedAt, block, now);
-    const historico_meteorologia = status(jobs.history, schedule.history, jobs.history?.fetchedAt ?? null, block, now);
-    const result = summarize([...rows.values()].sort((a, b) => a.endAt.localeCompare(b.endAt)), site, now);
-    return { ...result, current: meteorologia.stale ? null : result.current, generatedAt, stale: meteorologia.stale,
+    const schedule = weatherSchedule(site.timezone, now);
+    const meteorologia = status(site, "solar", schedule, jobs, generatedAt, block, now);
+    const historico_meteorologia = status(site, "history", schedule, jobs, jobs.history?.fetchedAt ?? null, block, now);
+    const historical = summarize(history, site, now);
+    const compatible = history.filter(row => Object.entries(geometry).every(([key, value]) => row.assumptions[key] === value));
+    const monthlyProjectionKWh = summarize(compatible.map(row => reproject(row, expected)), site, now).monthlyKWh;
+    const result = summarize(forecast, site, now);
+    const { first, month } = bounds(site.timezone, now);
+    const end = first(month), start = first(historical.previousMonth + "-01");
+    const historyAssumptions = [...new Map(history.filter(row => stamp(row.endAt) > start && stamp(row.endAt) - HOUR < end)
+      .map(row => [JSON.stringify(row.assumptions), row.assumptions])).values()];
+    return { ...result, settingsRevision: site.settingsRevision, monthlyKWh: historical.monthlyKWh, monthlyProjectionKWh, historyAssumptions,
+      historyUsesPreviousSettings: historyAssumptions.some(row => Object.keys(expected).some(key => row[key] !== expected[key])),
+      current: meteorologia.stale ? null : result.current, generatedAt, stale: meteorologia.stale,
       meteorologia, historico_meteorologia };
   }
 
-  async function fillHistory(site, midnight, cursor, now) {
+  async function fillHistory(site, midnight, cursor, now, reason) {
     const { historySince } = solarPeriod(site, now);
-    const history = await repository.solarHistory(site.id, model(site), iso(historySince));
+    const history = await repository.solarHistory(site.id, null, iso(historySince));
     const available = new Set(history.map(row => stamp(row.endAt)));
     const endOfYesterday = Math.floor(midnight / HOUR) * HOUR;
     const yesterday = bounds(site.timezone, midnight - 1);
     const startOfYesterday = Math.floor(yesterday.first(yesterday.today) / HOUR) * HOUR + HOUR;
+    // Uma lacuna anterior à configuração atual não pode receber premissas novas.
+    const firstEligible = Math.max(historySince + HOUR, Math.ceil(stamp(site.modelChangedAt) / HOUR) * HOUR + HOUR);
     const missing = (from, to) => {
       const gaps = [];
       for (let end = from; end <= to; end += HOUR) if (!available.has(end)) gaps.push(end);
       return gaps;
     };
     const saveGaps = async (from, to) => {
-      const rows = (await weatherClient.getSolarHistory(site, from, to))
+      const rows = (await weatherClient.getSolarHistory(site, from, to, { reason }))
         .filter(row => !available.has(stamp(row.endAt)));
-      if (rows.length) await repository.saveSolar(site.id, rows);
+      if (rows.length) await repository.saveSolar(site.id, rows, undefined, true);
     };
-    const recent = missing(startOfYesterday, endOfYesterday);
+    const recent = missing(Math.max(startOfYesterday, firstEligible), endOfYesterday);
     if (recent.length) await saveGaps(recent[0], recent.at(-1));
 
-    const backlog = missing(historySince + HOUR, startOfYesterday - HOUR);
+    const backlog = missing(firstEligible, startOfYesterday - HOUR);
     const start = backlog.find(end => end > cursor) ?? backlog[0];
     if (!start) return { cursor: 0 };
     const end = Math.min(start + (7 * 24 - 1) * HOUR, startOfYesterday - HOUR);
@@ -132,16 +184,16 @@ function createInstallationWeather({ repository, weatherClient, logger, clock = 
     return { cursor: end };
   }
 
-  async function update(site, key, job, schedule, work) {
-    const now = clock();
-    const slot = iso(schedule.jobs[job].slot);
-    const claim = await repository.claimWeatherJob(site.id, job, key, slot, iso(now));
-    if (!claim) return false;
+  async function update(site, key, job, slot, completed, work, reason) {
+    const claim = await repository.claimWeatherJob(site.id, job, key, iso(slot), iso(clock()));
+    if (!claim) {
+      await weatherClient.recordDecision?.(job, "lease_deduplicated", reason);
+      return false;
+    }
     let result;
     try {
-      const stored = await work(claim.payload);
-      const { solarRows } = job === "solar" ? stored : {};
-      result = { completedSlot: slot, fetchedAt: iso(clock()), payload: solarRows ? null : stored, solarRows };
+      const payload = await work(claim.payload, reason);
+      result = { completedSlot: iso(completed), fetchedAt: iso(clock()), payload };
     } catch (error) {
       const failures = Math.min(claim.failures + 1, 5);
       const seconds = Number.isFinite(error.retryAfter) ? Math.max(0, error.retryAfter) : 0;
@@ -151,60 +203,95 @@ function createInstallationWeather({ repository, weatherClient, logger, clock = 
       result = { retryAt, failure, failures };
     }
     if (!await repository.finishWeatherJob(site.id, job, claim.leaseToken, result)) return false;
-    logger.info?.(JSON.stringify({ event: "weather_schedule", job, slot,
+    logger.info?.(JSON.stringify({ event: "weather_schedule", job, slot: iso(slot), reason,
       category: result.failure ?? "success", retryAt: result.retryAt ?? null }));
-    return !result.failure;
+    return true;
   }
 
-  async function run(site) {
-    const key = keyFor(site);
-    let changed = false;
+  async function run(site, trigger) {
+    const keys = keysFor(site);
+    const initial = clock();
+    const { jobs, legacy } = await state(site);
+    let changed = false, reserved = false;
+    let nextCheck = Infinity;
     for (const job of JOBS) {
       const now = clock();
       const schedule = weatherSchedule(site.timezone, now);
+      const { slot, next } = schedule.jobs[job];
+      nextCheck = Math.min(nextCheck, next);
+      if ((job === "solar" && !weatherClient.getSolar) || (job === "history" && !weatherClient.getSolarHistory)) continue;
+      const current = await repository.getInstallation(site.id);
+      if (!current || current.timezone !== site.timezone || keys[job] !== keysFor(current)[job] ||
+          changeFor(site, job) !== changeFor(current, job) || (job === "history" && current.modelChangedAt !== site.modelChangedAt)) {
+        return { changed, nextCheck: now };
+      }
+      const row = jobs[job];
+      const legacyAt = job === "climate" || job === "forecast" ? legacy?.fetchedAt : null;
+      const extra = administrative(site, job, row?.fetchedAt || legacyAt);
+      if ((extra && fresh(job, row, now, schedule.today)) || stamp(row?.completedSlot || legacyAt) >= slot) {
+        if (trigger === "administrative_change" && job !== "history") {
+          await weatherClient.recordDecision?.(job, "regional_cache", trigger);
+        }
+        continue;
+      }
+      if (job === "history" && slot < changeFor(site, job)) continue;
+      const reason = extra ? "administrative_change" : row?.failure ? "recovery" : trigger;
+      const block = await repository.loadWeatherBackoff(HOST);
+      const available = Math.max(stamp(row?.leaseUntil), stamp(row?.retryAt), stamp(block?.retryAt),
+        extra && !reserved ? stamp(jobs.extra?.retryAt) : 0);
+      if (available > now) {
+        nextCheck = Math.min(nextCheck, available);
+        if (stamp(block?.retryAt) > now) await weatherClient.recordDecision?.(job, "scheduler_backoff", reason);
+        continue;
+      }
+      if (extra && !reserved) {
+        const reservation = await repository.reserveExtraWeather(site.id, iso(now), iso(now + EXTRA_INTERVAL));
+        if (!reservation) {
+          nextCheck = Math.min(nextCheck, now + EXTRA_INTERVAL);
+          continue;
+        }
+        jobs.extra = reservation;
+        reserved = true;
+      }
       const work = {
-        climate: async previous => {
-          const climate = await weatherClient.getCurrent(local(site));
+        climate: async (previous, cause) => {
+          const climate = await weatherClient.getCurrent(local(site), { reason: cause });
           if (!climate || (previous?.observedAt && stamp(climate.observedAt) < stamp(previous.observedAt))) {
             throw new Error("Observação meteorológica inválida");
           }
           return climate;
         },
-        forecast: async () => {
-          const forecast = await weatherClient.getForecast(local(site));
+        forecast: async (_, cause) => {
+          const forecast = await weatherClient.getForecast(local(site), { reason: cause });
           if (forecast?.length !== 7) throw new Error("Previsão incompleta");
           return forecast;
         },
-        solar: async () => {
-          const samples = (await weatherClient.getSolar(site, 1, { scheduled: true }))
+        solar: async (_, cause) => {
+          const samples = (await weatherClient.getSolar(site, 1, { scheduled: true, reason: cause }))
             .filter(row => stamp(row.endAt) > schedule.midnight);
           if (!samples.some(row => row.kind === "forecast")) throw new Error("Previsão solar indisponível");
-          // O dia corrente é uma projeção. Só o ciclo diário grava o histórico.
-          return { solarRows: samples.map(row => ({ ...row, kind: "forecast" })) };
+          return samples.map(({ endAt, irradiance }) => [endAt, irradiance]);
         },
-        history: previous => fillHistory(site, schedule.midnight, previous?.cursor ?? 0, now),
+        history: (previous, cause) => fillHistory(site, schedule.midnight, previous?.cursor ?? 0, now, cause),
       }[job];
-      if (!(job === "solar" && !weatherClient.getSolar) && !(job === "history" && !weatherClient.getSolarHistory)) {
-        changed = await update(site, key, job, schedule, work) || changed;
-      }
+      const sameDay = bounds(site.timezone, now).day(next) === schedule.today;
+      const completed = extra && next - now <= SCHEDULE_OVERLAP && (job !== "forecast" || sameDay) ? next : slot;
+      changed = await update(site, keys[job], job, slot, completed, work, reason) || changed;
+      nextCheck = Math.min(nextCheck, now + 5000);
     }
-    const now = clock();
-    const schedule = weatherSchedule(site.timezone, now).jobs;
-    const jobs = await repository.loadWeatherJobs(site.id, key);
-    let nextCheck = Math.min(...Object.values(schedule).map(slot => slot.next));
-    for (const job of jobs) {
-      if (stamp(job.completedSlot) >= schedule[job.job].slot) continue;
-      nextCheck = Math.min(nextCheck, Math.max(now + 5000, stamp(job.retryAt), stamp(job.leaseUntil)));
+    if (initial - lastCleanup >= HOUR) {
+      await repository.pruneWeatherRegions(site.id, Object.values(keys), iso(initial - REGION_RETENTION));
+      lastCleanup = initial;
     }
     return { changed, nextCheck };
   }
 
-  function refresh(site) {
-    running ??= run(site).finally(() => { running = undefined; });
+  function refresh(site, trigger = "scheduled") {
+    running ??= run(site, trigger).finally(() => { running = undefined; });
     return running;
   }
 
-  return { read, solar, refresh };
+  return { read, solar, refresh, state };
 }
 
-module.exports = { createInstallationWeather };
+module.exports = { createInstallationWeather, keysFor };

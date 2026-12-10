@@ -7,7 +7,7 @@ const { createInstallationWeather } = require("./installation-weather");
 function createMonitoring({ repository, config, weatherClient, publish, hasSubscribers = () => true, logger = console }) {
   const faultMessage="Falha simulada no gerador agregado de demonstração";
   let source = config.defaultSource;
-  let simulatedTime = null;
+  let simulatedTime = config.defaultSource === "simulated" ? "12:00" : null;
   let scenario = "reset";
   const climateCache = createInstallationWeather({ repository, weatherClient, logger });
   const solar = async id => climateCache.solar(await installation(id));
@@ -15,6 +15,8 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   let pending = Promise.resolve();
   let weatherPending = null;
   let nextWeatherCheck = 0;
+  let scheduleRevision = 0;
+  let weatherTrigger = "startup";
   let simulationPending = false;
   let stopped = false;
 
@@ -32,7 +34,7 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   const energyCache=new Map();
   async function totals(site,m) {
     if (!m) return {};
-    const key=[site.id,m.deviceId,m.source].join("/");
+    const key=[site.id,m.deviceId,m.source,site.timezone].join("/");
     const now=Date.now(), cached=energyCache.get(key);
     const {day,first,today,month}=bounds(site.timezone,now);
     if(cached && now-cached.time<30000 && day(cached.time)===today && (cached.day.kWh!==null || cached.lastId===m.id)) return cached;
@@ -56,12 +58,34 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   function refreshWeather() {
     if (weatherPending) return weatherPending;
     if (stopped || Date.now() < nextWeatherCheck) return;
-    weatherPending = installation(config.installationId).then(site => climateCache.refresh(site)).then(({changed, nextCheck}) => {
-      nextWeatherCheck = nextCheck;
+    const revision = scheduleRevision;
+    const trigger = weatherTrigger;
+    weatherTrigger = "scheduled";
+    weatherPending = installation(config.installationId).then(site => climateCache.refresh(site, trigger)).then(({changed, nextCheck}) => {
+      if (revision === scheduleRevision) nextWeatherCheck = nextCheck;
       if (changed && !stopped) return exclusive(() => broadcast(source));
     }).catch(() => logger.error(JSON.stringify({ event: "weather_schedule", category: "persistence_failed" })))
-      .finally(() => { weatherPending = null; });
+      .finally(() => {
+        weatherPending = null;
+        if (timers.length && revision !== scheduleRevision) void refreshWeather();
+      });
     return weatherPending;
+  }
+  function updateInstallation(id, input) {
+    return exclusive(async () => {
+      const previous = await installation(id);
+      const saved = await repository.updateInstallation(id, input);
+      if (!saved) throw httpError(409, "A instalação foi alterada. Recarregue os dados antes de salvar.");
+      const weatherChanged = ["latitude", "longitude", "timezone", "tiltDeg", "azimuthDeg"].some(key => saved[key] !== previous[key]);
+      if (weatherChanged) {
+        scheduleRevision++;
+        nextWeatherCheck = 0;
+        weatherTrigger = "administrative_change";
+        if (timers.length) void refreshWeather();
+      }
+      await broadcast(source);
+      return saved;
+    });
   }
   const publicAlert = item => ({
     id: item.id, device_id: item.deviceId, origem: item.source,
@@ -119,6 +143,7 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
       cobertura_segundos:{dia:energy.day?.seconds || 0,mes:energy.month?.seconds || 0},
       custo_kwh: site.tariffPerKwh, potencia_instalada: site.installedPowerW, investimento: site.investment,
       clima: climate.clima, ...(selectedSource === "simulated" ? { clima_observado: baseWeather.clima } : {}),
+      weather_revision: [site.settingsRevision, baseWeather.solarWeatherVersion, site.geometryChangedAt ?? null],
       previsao: climate.previsao, meteorologia: baseWeather.meteorologia, previsao_meteorologia: baseWeather.previsao_meteorologia, paineis: panels,
       alertas: alerts.filter(item => item.status === "active" && (item.message !== faultMessage || (source==="simulated" && scenario==="falha_painel"))).map(publicAlert),
       historico_alertas: alerts.map(publicAlert), historico_hoje: history, heatmap: [],
@@ -164,8 +189,8 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   async function saveSimulation(selectedScenario, time = simulatedTime, entering = false) {
     const site = await installation(config.installationId);
     const now = new Date();
-    const hour = time ? Number(time.slice(0,2)) + Number(time.slice(3))/60 : Number(new Intl.DateTimeFormat("en-GB", { timeZone: site.timezone, hour: "2-digit", hourCycle: "h23" }).format(now));
-    const curve = hour >= 6 && hour <= 18 ? Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)) : 0;
+    const hour = Number(time.slice(0,2)) + Number(time.slice(3))/60;
+    const curve = hour > 6 && hour < 18 ? Math.sin(((hour - 6) / 12) * Math.PI) : 0;
     const factor = selectedScenario === "nublado" ? 0.25 : selectedScenario === "falha_painel" ? 0.1 : 1;
     const powerW = Math.round(Math.min(150000, site.installedPowerW * curve * factor));
     const stamp = now.toISOString();
@@ -175,6 +200,7 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   }
   function simulate(nextScenario, time = null) {
     return exclusive(async () => {
+      time ??= simulatedTime ?? "12:00";
       await saveSimulation(nextScenario, time, scenario!==nextScenario || source!=="simulated");
       if(nextScenario!=="falha_painel") await resolveFault();
       simulatedTime = time;
@@ -193,6 +219,7 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   }
   function enableSimulation() {
     return exclusive(async () => {
+      simulatedTime ??= "12:00";
       await saveSimulation(scenario);
       source = "simulated";
       await broadcast("simulated");
@@ -221,7 +248,8 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
     await pending;
     if (weatherPending) await weatherPending;
   }
-  return { currentSource, snapshot, solar, ingest, simulate, enableSimulation, endSimulation, weather, refreshWeather,
+  return { currentSource, snapshot, solar, ingest, simulate, enableSimulation, endSimulation, weather, refreshWeather, updateInstallation,
+    weatherState: async id => climateCache.state(await installation(id)),
     sendSnapshot: send => exclusive(async () => send(await snapshot())),
     history: async (id, selectedSource) => (await snapshot(id, selectedSource)).historico_hoje,
     startBackgroundTasks, stop };

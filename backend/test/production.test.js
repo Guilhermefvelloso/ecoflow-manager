@@ -88,9 +88,10 @@ test("Render exige origem HTTPS, respeita PORT e agenda no backend sem demanda H
   const url = "http://127.0.0.1:" + runtime.server.address().port;
   assert.equal((await fetch(url + "/healthz")).status, 200);
   assert.equal(getCurrent.mock.callCount(), 1);
-  assert.equal(getSite.mock.callCount(), 1);
+  const schedulerReads = getSite.mock.callCount();
+  assert.ok(schedulerReads >= 1);
   assert.equal((await fetch(url + "/api/health")).status, 200);
-  assert.equal(getSite.mock.callCount(), 2);
+  assert.equal(getSite.mock.callCount(), schedulerReads + 1);
   const reads = await Promise.all(Array.from({ length: 6 }, (_, i) => fetch(url + ["/api/dados", "/api/clima", "/api/previsao"][i % 3])));
   assert.ok(reads.every(response => response.ok));
   assert.equal(getCurrent.mock.callCount(), 1);

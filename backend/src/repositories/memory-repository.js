@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const sameLocation = (a, b) => a === b || JSON.stringify(JSON.parse(a).slice(0, 3)) === JSON.stringify(JSON.parse(b).slice(0, 3));
 const { pagination, sourceValue, sameMeasurement, measurementInput, defaultRecords, repositoryError, validateTelemetryAlerts } = require("./shared");
 
 // Adapter explícito para testes. A aplicação normal nunca cai neste adapter ao falhar o PostgreSQL.
@@ -11,6 +12,7 @@ function createMemoryRepository() {
   const weatherSnapshots = new Map();
   const weatherBackoff = new Map();
   const weatherJobs = new Map();
+  const weatherCounts = new Map();
   const maintenances = new Map();
   const copy = value => value == null ? null : structuredClone(value);
   const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -81,11 +83,27 @@ function createMemoryRepository() {
       return copy(records);
     },
     async getInstallation(id) { return copy(installations.get(id)); },
+    async updateInstallation(id, input) {
+      const site = installations.get(id);
+      if (!site || site.settingsRevision !== input.settingsRevision) return null;
+      const next = { ...site, ...input, settingsRevision: input.settingsRevision + 1,
+        installedPowerW: input.panelCount === null ? site.installedPowerW : input.panelCount * input.panelPowerWp };
+      const changed = keys => keys.some(key => next[key] !== site[key]);
+      const geometry = ["latitude", "longitude", "tiltDeg", "azimuthDeg"];
+      const time = new Date().toISOString();
+      if (changed(geometry)) next.geometryChangedAt = time;
+      if (changed([...geometry, "installedPowerW", "performanceRatio"])) next.modelChangedAt = time;
+      if (changed(["latitude", "longitude", "timezone"])) next.weatherChangedAt = time;
+      installations.set(id, next);
+      return copy(next);
+    },
     async listInstallations() { return [...installations.values()].map(copy); },
     async createInstallation(input) {
       const item = { id: input.id || randomUUID(), name: input.name, timezone: input.timezone || "America/Sao_Paulo",
         latitude: input.latitude, longitude: input.longitude, installedPowerW: input.installedPowerW,
-        tariffPerKwh: input.tariffPerKwh ?? 0.95, investment: input.investment ?? 0, createdAt: new Date().toISOString() };
+        tariffPerKwh: input.tariffPerKwh ?? 0.95, investment: input.investment ?? 0, createdAt: new Date().toISOString(),
+        tiltDeg: input.tiltDeg ?? null, azimuthDeg: input.azimuthDeg ?? null, performanceRatio: input.performanceRatio ?? 0.85,
+        panelCount: null, panelPowerWp: null, settingsRevision: 0 };
       if (!uuid(item.id) || !text(item.name, 120) || !text(item.timezone, 64)
         || !number(item.latitude, -90, 90) || !number(item.longitude, -180, 180)
         || !number(item.installedPowerW, Number.MIN_VALUE, 1000000000)
@@ -161,27 +179,28 @@ function createMemoryRepository() {
       const rows=[...measurements.values()].filter(r=>r.installationId===site && r.deviceId===device && r.source===source && Date.parse(r.measuredAt)<=upper && Date.parse(r.measuredAt)>=from-300000).sort((a,b)=>Date.parse(a.measuredAt)-Date.parse(b.measuredAt));
       return require("../services/solar").integrate(rows,from,to);
     },
-    async saveSolar(id, rows) {
+    async saveSolar(id, rows, _client, preserveExisting = false) {
       const entries = solar.get(id) ?? new Map();
       for (const row of rows) {
         const key = row.kind + "/" + row.endAt;
-        if (!(entries.get(key)?.generatedAt >= row.generatedAt)) entries.set(key, copy(row));
+        if (!(preserveExisting && entries.has(key)) && !(entries.get(key)?.generatedAt >= row.generatedAt)) entries.set(key, copy(row));
       }
       solar.set(id, entries);
     },
-    async latestSolar(id) {
-      const rows = [...(solar.get(id)?.values() ?? [])];
+    async latestSolar(id, geometry = null) {
+      const rows = [...(solar.get(id)?.values() ?? [])].filter(row => geometry === null ||
+        (row.kind === "forecast" && Object.entries(geometry).every(([key, value]) => row.assumptions[key] === value)));
       const forecasts = rows.filter(row => row.kind === "forecast");
       const latest = (forecasts.length ? forecasts : rows).reduce((time, row) => row.generatedAt > time ? row.generatedAt : time, "");
       return copy(rows.filter(row => row.generatedAt === latest).sort((a, b) => a.endAt.localeCompare(b.endAt)));
     },
     async solarHistory(id, assumptions, from) {
       return copy([...(solar.get(id)?.values() ?? [])].filter(row => row.kind === "historical" && row.endAt > from &&
-        Object.entries(assumptions).every(([key, value]) => row.assumptions[key] === value)));
+        (assumptions === null || Object.entries(assumptions).every(([key, value]) => row.assumptions[key] === value))));
     },
     async loadWeather(id, locationKey) {
       const entry = weatherSnapshots.get(id);
-      return entry?.locationKey === locationKey ? copy(entry) : null;
+      return entry && sameLocation(entry.locationKey, locationKey) ? copy(entry) : null;
     },
     async saveWeather(id, locationKey, snapshot) {
       if (!(weatherSnapshots.get(id)?.fetchedAt >= snapshot.fetchedAt)) {
@@ -189,30 +208,66 @@ function createMemoryRepository() {
       }
     },
     async loadWeatherBackoff(host) { return copy(weatherBackoff.get(host)); },
-    async loadWeatherJobs(id, key) {
-      return copy([...weatherJobs.values()].filter(row => row.id === id && row.key === key));
+    async loadWeatherJobs(id, keys, includeSolar = true) {
+      const entries = [...weatherJobs.values()].filter(row => row.id === id && [keys].flat().includes(row.key));
+      return copy(entries.map(row => row.job !== "solar" ? row : {
+        ...row, validThrough: row.payload?.at(-1)?.[0], payload: includeSolar ? row.payload : null,
+      }));
     },
     async claimWeatherJob(id, job, key, slot, now) {
-      const ref = id + "/" + job;
-      let row = weatherJobs.get(ref);
-      if (row?.leaseUntil > now) return null;
-      if (!row || row.key !== key) row = { id, job, key, failures: 0 };
-      if (row.completedSlot >= slot || row.retryAt > now) return null;
+      const ref = JSON.stringify([id, job, key]);
+      const row = weatherJobs.get(ref) ?? { id, job, key, locationKey: JSON.parse(key), failures: 0 };
+      if (row.leaseUntil > now || row.completedSlot >= slot || row.retryAt > now) return null;
       row.retryAt = null;
       row.leaseToken = randomUUID();
       row.leaseUntil = new Date(Date.parse(now) + 120000).toISOString();
+      row.touchedAt = now;
       weatherJobs.set(ref, row);
       return copy(row);
     },
     async finishWeatherJob(id, job, token, result) {
-      const row = weatherJobs.get(id + "/" + job);
-      if (row?.leaseToken !== token) return false;
-      if (result.solarRows) await repository.saveSolar(id, result.solarRows);
+      const row = [...weatherJobs.values()].find(item => item.id === id && item.job === job && item.leaseToken === token);
+      if (!row) return false;
       for (const field of ["completedSlot", "fetchedAt", "payload"]) {
         if (result[field] != null) row[field] = copy(result[field]);
       }
       Object.assign(row, { retryAt: result.retryAt, failure: result.failure, failures: result.failures ?? 0, leaseToken: null, leaseUntil: null });
       return true;
+    },
+    async reserveExtraWeather(id, now, next) {
+      const ref = JSON.stringify([id, "extra", "[]"]);
+      const previous = weatherJobs.get(ref);
+      const interval = Date.parse(next) - Date.parse(now);
+      if (previous && Math.min(Date.parse(previous.retryAt), Date.parse(previous.touchedAt) + interval) > Date.parse(now)) return null;
+      weatherJobs.set(ref, { id, job: "extra", key: "[]", retryAt: next, touchedAt: now });
+      return { retryAt: next };
+    },
+    async pruneWeatherRegions(id, keys, before) {
+      for (const [ref, row] of weatherJobs) {
+        if (row.id === id && row.touchedAt < before && !keys.includes(row.key)) weatherJobs.delete(ref);
+      }
+    },
+    async recordWeatherRequest(bucket, operation, category, units) {
+      const key = JSON.stringify([bucket, operation, category]);
+      const row = weatherCounts.get(key) ?? { bucket, operation, category, total: 0, estimatedUnits: 0 };
+      row.total++;
+      row.estimatedUnits += units;
+      weatherCounts.set(key, row);
+    },
+    async pruneWeatherRequests(before) {
+      for (const [key, row] of weatherCounts) if (row.bucket < before) weatherCounts.delete(key);
+    },
+    async weatherRequestSummary(since) {
+      const groups = new Map();
+      for (const row of weatherCounts.values()) {
+        if (row.bucket < since) continue;
+        const key = JSON.stringify([row.operation, row.category]);
+        const group = groups.get(key) ?? { operation: row.operation, category: row.category, total: 0, estimatedUnits: 0 };
+        group.total += row.total;
+        group.estimatedUnits += row.estimatedUnits;
+        groups.set(key, group);
+      }
+      return [...groups.values()];
     },
     async saveWeatherBackoff(host, retryAt) {
       if (!(weatherBackoff.get(host)?.retryAt >= retryAt)) weatherBackoff.set(host, { retryAt });

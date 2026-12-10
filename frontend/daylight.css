@@ -1,0 +1,240 @@
+/* Shared palette for the seven management screens. The night palette lives in cinematic.css. */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f4e9;
+  --bg2: #fbfcf4;
+  --bg3: #e8efdf;
+  --bg4: #dbe7d8;
+  --text: #172f26;
+  --text2: #365448;
+  --text3: #496457;
+  --border: #b5c8b2;
+  --control: #6e8978;
+  --grid: #b5c7b7;
+  --verde: #0c613f;
+  --verde2: #26845b;
+  --amber: #815211;
+  --red: #9b3238;
+  --blue: #1e607c;
+  --wash: #dcebd8;
+  --hero: #e2eed9;
+  --rail-bg: #e5edda;
+  --shadow: 0 5px 18px rgb(39 73 47 / 9%);
+  --sunlight: #fff3cb;
+  --sky: #e2f0ef;
+  --chart-gold: #9b610e;
+  --chart-gold-fill: #d29833;
+  --chart-violet: #795187;
+  --chart-neutral: #576e65;
+  --tile: linear-gradient(148deg, #fdfbf0, var(--bg2) 53%, var(--bg3));
+  --glass: color-mix(in srgb, var(--bg2) 91%, transparent);
+  --veil: rgb(20 51 34 / 42%);
+  --forest-day: url("assets/forest-day.webp");
+  --solar-day: url("assets/solar-day.webp");
+}
+
+[data-theme="light"] body {
+  background: radial-gradient(ellipse at 92% 0%, var(--sunlight), transparent 34rem),
+              radial-gradient(ellipse at 20% 9%, var(--wash), transparent 46rem), var(--bg);
+}
+[data-theme="light"] :is(.ef-sidebar, .ef-bar) { border-color: var(--border); }
+[data-theme="light"] .ef-sidebar {
+  background: radial-gradient(ellipse at 10% 4%, var(--bg2), transparent 42%),
+              linear-gradient(145deg, var(--rail-bg), var(--wash) 67%, var(--rail-bg));
+  box-shadow: 3px 0 20px rgb(39 73 47 / 8%);
+}
+[data-theme="light"] .ef-sidebar::before {
+  inset: auto 0 0;
+  height: calc(min(32vh, 320px) + 100px);
+  opacity: 1;
+  background: linear-gradient(180deg, transparent 45%, var(--rail-bg) 90%) no-repeat,
+              var(--forest-day) 46% 58% / cover no-repeat;
+  mask-image: linear-gradient(180deg, transparent, black 28%);
+}
+[data-theme="light"][data-rail="closed"] .ef-sidebar::before {
+  background-position: center, 34% 58%;
+}
+[data-theme="light"] .ef-brand b {
+  background: linear-gradient(145deg, var(--bg2), #bbdfae);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 white, var(--shadow);
+}
+[data-theme="light"] .ef-sidebar nav a { background: var(--glass); }
+[data-theme="light"] :is(.ef-sidebar nav a, .ef-bottom button):hover {
+  background: var(--bg3);
+  color: var(--verde);
+}
+[data-theme="light"] .ef-sidebar nav a[aria-current] {
+  background: linear-gradient(100deg, #ccdfad, #d8ecd8 82%, var(--bg2));
+  color: var(--verde);
+}
+[data-theme="light"] .ef-bottom {
+  border-color: color-mix(in srgb, var(--control) 42%, transparent);
+}
+[data-theme="light"] .ef-bottom button:not(:hover) { color: var(--text); }
+[data-theme="light"] .ef-bar {
+  background: linear-gradient(100deg, var(--bg2), var(--rail-bg) 72%, #edf1df);
+  box-shadow: var(--shadow);
+}
+[data-theme="light"] .ef-iconbtn { border-color: var(--control); }
+[data-theme="light"] #chat-btn.eva-launch {
+  border-color: var(--control);
+  color: var(--verde);
+  background: linear-gradient(130deg, var(--bg2), #cce7cd);
+}
+[data-theme="light"] #chat-btn.eva-launch:hover { background: var(--wash); }
+[data-theme="light"] .ef-tools .dash-connection {
+  color: var(--verde);
+  border-color: var(--control);
+  background: var(--glass);
+}
+
+[data-theme="light"] .overview-page {
+  --mint: var(--verde);
+  --gold: var(--chart-gold);
+  --hero-text: var(--text);
+  --hero-muted: var(--text2);
+}
+[data-theme="light"] .dashboard::before {
+  background: linear-gradient(0deg, var(--bg), transparent 84%),
+              linear-gradient(90deg, var(--bg2), color-mix(in srgb, var(--bg2) 68%, transparent)),
+              var(--forest-day) center 26% / cover;
+}
+[data-theme="light"] .board-heading h1 { color: var(--text); }
+[data-theme="light"] .board-heading h1::after { background: var(--verde); }
+[data-theme="light"] :is(.overlook, .sky-glass, .op-sky, .op-array, .solar-outlook) {
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 white, var(--shadow);
+}
+[data-theme="light"] .overlook {
+  background: linear-gradient(90deg, var(--bg2) 7%, #fbfcf4e6 31%, #fbfcf482 66%, #fbfcf420),
+              linear-gradient(0deg, #eaf0dec4, transparent 65%),
+              var(--solar-day) right 55% / cover no-repeat;
+}
+[data-theme="light"] :is(.potential-head > .icon, .sky-reading .weather-symbol, .op-sky .weather-symbol) {
+  color: var(--amber);
+}
+[data-theme="light"] .estimate-tag,
+[data-theme="light"] .sky-provider button {
+  color: var(--verde);
+  background: var(--bg2);
+  border-color: var(--control);
+}
+[data-theme="light"] :is(.estimate-tag, .sky-provider button):hover { background: var(--wash); }
+[data-theme="light"] #forecast-notice:not(:empty) { color: var(--amber); }
+[data-theme="light"] #curve-window {
+  color: var(--verde);
+  background: var(--bg2);
+  border-color: var(--control);
+}
+[data-theme="light"] #curve-window:hover { background: var(--wash); }
+[data-theme="light"] #curve-window[aria-pressed="true"] {
+  color: var(--bg2);
+  background: var(--verde);
+  border-color: var(--verde);
+}
+[data-theme="light"] .generation-curve figcaption span {
+  text-shadow: 0 0 4px var(--bg2), 0 0 8px var(--bg2);
+}
+[data-theme="light"] .axis-line { stroke: rgb(54 84 72 / 40%); }
+[data-theme="light"] .axis-label {
+  paint-order: stroke fill;
+  stroke: var(--bg2);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+[data-theme="light"] .generation-curve stop { stop-color: var(--chart-gold-fill); }
+[data-theme="light"] .generation-curve stop:first-child { stop-opacity: .45; }
+[data-theme="light"] .hour-line { filter: drop-shadow(0 0 1px var(--bg2)); }
+[data-theme="light"] .hour-guide { stroke: var(--amber); }
+[data-theme="light"] :is(.hour-dot, .hour-marker) { fill: var(--chart-gold); }
+[data-theme="light"] .hour-marker { stroke: var(--bg2); }
+[data-theme="light"] .curve-empty { border-color: var(--control); }
+[data-theme="light"] .sky-glass {
+  background: radial-gradient(ellipse at 94% 1%, var(--sunlight), transparent 58%),
+              linear-gradient(158deg, var(--sky), #f7f9ebec 40%, #edf1d885 78%, #e5edd96b),
+              var(--forest-day) 75% 55% / cover no-repeat;
+}
+[data-theme="light"] .sky-reading strong { color: var(--text); }
+[data-theme="light"] .sky-facts > div {
+  border-color: var(--border);
+  background: linear-gradient(130deg, var(--bg2), var(--glass));
+}
+[data-theme="light"] .sky-facts dt { color: var(--text2); }
+[data-theme="light"] .week-chart i { background: linear-gradient(0deg, var(--verde), var(--verde2)); }
+
+[data-theme="light"] .op-sky {
+  background: linear-gradient(102deg, var(--sky), var(--glass) 65%, #f3f4dc88),
+              var(--forest-day) right 47% / cover;
+}
+[data-theme="light"] .op-array {
+  background: radial-gradient(ellipse at 88% 8%, var(--sunlight), transparent 52%),
+              linear-gradient(130deg, var(--bg2), var(--wash));
+}
+[data-theme="light"] :is(.op-array .op-hero-note, .op-foot, .op-sky #clima-desc-big) { color: var(--text2); }
+[data-theme="light"] .op-foot { border-color: var(--border); }
+[data-theme="light"] .op-sky .op-link { color: var(--verde); }
+[data-theme="light"] .op-atmosphere i { border-color: var(--chart-gold); }
+[data-theme="light"] .op-atmosphere i:nth-child(3) {
+  background: radial-gradient(at 35% 35%, var(--sunlight), #e8b44f);
+  box-shadow: 0 0 46px var(--sunlight);
+}
+[data-theme="light"] .solar-outlook {
+  background: linear-gradient(105deg, var(--bg2), var(--glass) 74%, #fbfcf4cf),
+              var(--solar-day) right 55% / cover;
+}
+[data-theme="light"] .solar-outlook :is(.solar-method, .solar-values span, .solar-days span,
+  .profile-heading, .profile-scale, .forecast-compare p, .solar-total) { color: var(--text2); }
+[data-theme="light"] .solar-outlook :is(.solar-values strong, .profile-reading) { color: var(--text); }
+[data-theme="light"] :is(.solar-total strong, .solar-actions a) { color: var(--verde); }
+[data-theme="light"] .solar-head > span { color: var(--amber); }
+[data-theme="light"] .solar-actions button {
+  background: var(--verde); color: var(--bg2); border-color: var(--verde);
+}
+[data-theme="light"] .solar-outlook .forecast-compare select { background: var(--bg2); color: var(--text); }
+[data-theme="light"] .profile-bars {
+  background: repeating-linear-gradient(0deg, var(--grid) 0 1px, transparent 1px 25%);
+}
+[data-theme="light"] .profile-bars .sample::after { background: linear-gradient(0deg, var(--chart-gold-fill), var(--chart-gold)); }
+[data-theme="light"] .profile-bars .selected { background: var(--wash); outline-color: var(--amber); }
+[data-theme="light"] .solar-values > div { border-color: var(--border); }
+[data-theme="light"] .power-tile { color: var(--text); background: var(--tile); border-color: var(--border); }
+[data-theme="light"] .power-tile :is(.power-state, .power-source, .power-reading > span, .power-sensors dt) { color: var(--text2); }
+[data-theme="light"] .power-tile .power-label .icon { color: var(--verde); }
+[data-theme="light"] .power-tile .power-sensors { border-color: var(--border); }
+[data-theme="light"] .report-window { --window-text: var(--text); --window-muted: var(--text2); }
+[data-theme="light"] .report-primary { background: var(--verde); color: var(--bg2); }
+[data-theme="light"] .report-primary:hover:enabled { background: color-mix(in srgb, var(--verde), var(--text) 32%); }
+[data-theme="light"] .installation-scene {
+  background: radial-gradient(ellipse at 85% 5%, var(--sunlight), transparent 60%),
+              linear-gradient(150deg, var(--sky), var(--wash));
+}
+[data-theme="light"] .installation-panels span {
+  border-color: var(--blue);
+  background: repeating-linear-gradient(90deg, transparent 0 28%, #c2dadd 29%, transparent 31%),
+              repeating-linear-gradient(0deg, transparent 0 46%, #c2dadd 49%, transparent 51%),
+              linear-gradient(140deg, #45788d, #1a455e 65%, #367385);
+  box-shadow: 0 3px 0 #557e88, 0 6px 12px rgb(22 69 64 / 23%);
+}
+
+[data-theme="light"] :is(#ef-preferences-dialog, #sim-auth-dialog, .simulation-dialog, .eva-dialog) {
+  background: var(--tile);
+  box-shadow: 0 20px 60px rgb(24 56 40 / 23%), inset 0 1px 0 white;
+}
+[data-theme="light"] :is(dialog, #ef-preferences-dialog, .simulation-dialog)::backdrop,
+[data-theme="light"] .ef-overlay { background: var(--veil); }
+[data-theme="light"] .simulation-presets button:hover { background: var(--wash); }
+[data-theme="light"] :is(input, select, textarea) { accent-color: var(--verde); }
+[data-theme="light"] :is(input, textarea)::placeholder { color: var(--text3); opacity: 1; }
+[data-theme="light"] :is(.workspace .op-card:not(.op-sky, .op-array), .workspace .report-panel,
+  .forecast-strip > div, .overview-content .dash-grid > .dash-tile) {
+  box-shadow: inset 0 1px 0 white, var(--shadow);
+}
+
+@media (max-width: 960px) {
+  [data-theme="light"] .overlook {
+    background-image: linear-gradient(90deg, var(--bg2), #fbfcf4dc 49%, #fbfcf477),
+                      linear-gradient(0deg, #eaf0debd, transparent 48%), var(--solar-day);
+  }
+}

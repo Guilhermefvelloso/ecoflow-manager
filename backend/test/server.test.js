@@ -120,6 +120,51 @@ test("ingestão exige a chave do dispositivo, não a chave administrativa", asyn
   assert.equal(api.events.length, 0);
 });
 
+test("instalação pública exige a chave administrativa para editar e rejeita revisões antigas", async t => {
+  const api = await start(t);
+  const { body: { data: [site] } } = await api.request("/api/instalacoes");
+  const { name, timezone, latitude, longitude, performanceRatio, tiltDeg, azimuthDeg, settingsRevision } = site;
+  const draft = { name, timezone, latitude, longitude, performanceRatio, tiltDeg, azimuthDeg, settingsRevision,
+    panelCount: 10, panelPowerWp: 425, tariffPerKwh: 1.25, investment: 7000 };
+  function update(data, headers = {}) {
+    return api.request("/api/instalacoes", { method: "PUT", headers: { "Content-Type":"application/json", ...headers }, body: JSON.stringify(data) });
+  }
+  for (const headers of [{}, simulationHeaders, { "x-api-key": deviceKey }]) assert.equal((await update(draft, headers)).status, 401);
+  const admin = { "x-admin-key": adminKey };
+  assert.equal((await update({ ...draft, longitude: 181 }, admin)).status, 400);
+  const saved = await update(draft, admin);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.data[0].installedPowerW, 4250);
+  assert.equal(saved.body.data[0].settingsRevision, 1);
+  assert.equal((await update(draft, admin)).status, 409);
+  assert.equal((await api.request("/api/dados")).body.potencia_instalada, 4250);
+  assert.equal((await api.post("/api/simular", { cenario: "ceu_limpo" }, simulationHeaders)).status, 400);
+  assert.equal((await api.post("/api/simular", { cenario: "ceu_limpo", hora: "12:00" }, simulationHeaders)).status, 200);
+  assert.equal((await api.request("/api/dados")).body.potencia, 4250);
+  await new Promise(resolve => setTimeout(resolve, 4));
+  assert.equal((await api.post("/api/simular", { cenario: "nublado", hora: "22:45" }, simulationHeaders)).status, 200);
+  const night = (await api.request("/api/dados")).body;
+  assert.equal(night.potencia, 0);
+  assert.deepEqual(night.simulacao, { cenario: "nublado", hora: "22:45" });
+  assert.equal((await api.post("/api/encerrar-simulacao", {}, simulationHeaders)).status, 200);
+  assert.equal((await api.request("/api/dados")).body.origem, "real");
+  assert.deepEqual(api.calls, []);
+});
+
+test("sugestões para instalação consultam apenas geocodificação e mantêm a configuração", async t => {
+  const searches = [];
+  const data = [{ cidade: "Niterói", lat: -22.88, lon: -43.1, timezone: "America/Sao_Paulo" }];
+  const api = await start(t, { async findCities(query) { searches.push(query); return data; } });
+  const before = (await api.request("/api/instalacoes")).body;
+  const path = "/api/buscar-cidade/";
+  assert.equal((await api.request(path + "ni?sugestoes=1")).status, 400);
+  assert.equal((await api.request(path + "Niteroi?sugestoes=1&lat=-22")).status, 400);
+  assert.deepEqual((await api.request(path + "Niter%C3%B3i?sugestoes=1")).body, { data });
+  assert.deepEqual(searches, ["Niterói"]);
+  assert.deepEqual(api.calls, []);
+  assert.deepEqual((await api.request("/api/instalacoes")).body, before);
+});
+
 test("telemetria válida atualiza snapshot e publica evento com contrato do ESP32", async t => {
   const api = await start(t);
   const result = await api.post("/api/dados", reading, { "x-api-key": deviceKey });
@@ -202,7 +247,7 @@ test("senha de simulação preserva cenários existentes e pode voltar ao modo s
   const api = await start(t);
   const headers = simulationHeaders;
   for (const cenario of ["nublado", "ceu_limpo", "falha_painel", "reset"]) {
-    assert.equal((await api.post("/api/simular", { cenario }, headers)).status, 200);
+    assert.equal((await api.post("/api/simular", { cenario, hora: "12:00" }, headers)).status, 200);
   }
   const simulated = (await api.request("/api/dados")).body;
   assert.equal(simulated.origem, "simulated");
@@ -264,7 +309,7 @@ test("cenário desconhecido ou malformado não altera estado", async t => {
 
 test("reset da simulação é independente da disponibilidade meteorológica", async t => {
   const api = await start(t, { async getWeather() { throw Object.assign(new Error("segredo upstream"), { statusCode: 502 }); } });
-  await api.post("/api/simular", { cenario: "falha_painel" }, simulationHeaders);
+  await api.post("/api/simular", { cenario: "falha_painel", hora: "12:00" }, simulationHeaders);
   const response = await api.post("/api/simular", { cenario: "reset" }, simulationHeaders);
   assert.equal(response.status, 200);
   assert.equal((await api.request("/api/dados")).body.simulacao.cenario, "reset");

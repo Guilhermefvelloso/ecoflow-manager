@@ -283,7 +283,7 @@ test("Socket.IO entrega snapshot inicial e eventos persistidos sem instalação 
   assert.equal(measured.potencia, 200);
   assert.equal(measured.origem, "real");
   assert.equal((await api.request("/api/medicoes")).body.data[0].measuredAt, measured.timestamp);
-  await api.post("/api/simular", { cenario: "nublado" }, simulationHeaders);
+  await api.post("/api/simular", { cenario: "nublado", hora: "12:00" }, simulationHeaders);
   assert.equal((await nextSnapshot(3)).origem, "simulated");
   assert.equal((await api.request("/api/medicoes?source=real")).body.data.length, 1);
   assert.ok(api.events.every(event => event.room === `installation:${api.config.installationId}`));

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Visão geral · EcoFlow Manager</title>
+  <title>Painel energético · EcoFlow Manager</title>
   <script src="shell.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="premium.css">
@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="cinematic.css">
   <link rel="preload" as="image" href="assets/overview-solar.webp">
   <link rel="stylesheet" href="overview.css">
+  <link rel="stylesheet" href="installation.css">
+  <link rel="stylesheet" href="daylight.css">
   <script defer src="motion.js"></script>
 </head>
 <body class="overview-page">
@@ -18,25 +20,16 @@
   <main id="conteudo" class="workspace">
     <div class="dashboard" id="dashboard" data-load="loading">
       <header class="board-heading">
-        <h1>Visão geral</h1>
+        <h1>Painel energético</h1>
         <section class="station-controls" aria-label="Controles da instalação"><div class="dash-actions">
           <span id="simulation-state" role="status" hidden></span>
           <a class="telemetry-jump" href="#power-title" id="telemetry-summary" hidden></a>
           <a class="alert-jump" href="#alerts-title" id="urgent-alerts" hidden></a>
           <button id="dash-retry" class="dash-button" hidden>Tentar novamente</button>
-          <button type="button" class="dash-button" id="sim-stop" hidden onclick="simular('encerrar')">Encerrar simulação</button>
-          <div class="dash-simulation">
-            <button class="dash-button" id="sim-toggle" type="button" aria-controls="sim-menu" aria-expanded="false" onclick="toggleSimMenu()">
-              <svg class="icon" aria-hidden="true"><use href="icons.svg#flask"/></svg> Simular dia
-              <svg class="icon dash-chevron" aria-hidden="true"><use href="icons.svg#down"/></svg>
-            </button>
-            <div id="sim-menu" class="dash-menu" style="display:none">
-              <label class="sim-clock">Hora do cenário<input type="time" id="sim-hour" list="sim-presets"><datalist id="sim-presets"><option value="06:00"><option value="10:00"><option value="12:00"><option value="16:00"><option value="19:00"></datalist></label>
-              <button type="button" onclick="simular('nublado')">Dia nublado</button>
-              <button type="button" onclick="simular('ceu_limpo')">Dia ensolarado</button>
-              <button type="button" onclick="simular('falha_painel')">Falha no painel</button>
-            </div>
-          </div>
+          <button type="button" class="dash-button" id="sim-stop" hidden>Encerrar simulação</button>
+          <button class="dash-button" id="sim-toggle" type="button" aria-haspopup="dialog" aria-controls="simulation-dialog">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#flask"/></svg> <span>Simular dia</span>
+          </button>
         </div></section>
       </header>
       <div class="board-hero">
@@ -99,6 +92,7 @@
           <section class="dash-tile model-panel" id="model-details" aria-label="Detalhes da estimativa">
             <details><summary><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#sun"/></svg> Premissas e atualização da previsão</summary>
               <p id="model-description">Consultando irradiância…</p>
+              <p id="history-assumptions" class="tile-caption" hidden></p>
               <details class="hour-table"><summary>Consultar energia e potência por hora</summary>
                 <div><table><thead><tr><th scope="col">Intervalo local</th><th scope="col">Energia (kWh)</th><th scope="col">Potência média (kW)</th></tr></thead>
                   <tbody id="forecast-intervals"><tr><td colspan="3">Aguardando previsão horária.</td></tr></tbody>
@@ -112,7 +106,34 @@
       </div>
     </div>
   </main>
-  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <dialog class="simulation-dialog" id="simulation-dialog" aria-labelledby="simulation-title">
+    <form id="simulation-form">
+      <div class="simulation-heading">
+        <h2 id="simulation-title">Simular dia</h2>
+        <button type="button" id="simulation-close" aria-label="Fechar simulação"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"/></svg></button>
+      </div>
+      <label class="simulation-label" for="sim-hour">Selecione o horário do cenário</label>
+      <div class="simulation-time">
+        <div><svg class="icon" aria-hidden="true"><use href="icons.svg#clock"/></svg><input id="sim-hour" class="input-field" type="time" required aria-describedby="simulation-night"></div>
+        <div class="simulation-presets" role="group" aria-label="Atalhos de horário">
+          <button type="button" data-sim-time="09:00" aria-pressed="false">09:00</button><button type="button" data-sim-time="12:00" aria-pressed="false">12:00</button><button type="button" data-sim-time="15:00" aria-pressed="false">15:00</button>
+        </div>
+      </div>
+      <p id="simulation-night">Em horários noturnos, a geração solar simulada pode ser zero.</p>
+      <fieldset class="simulation-options">
+        <legend>Escolha o cenário</legend>
+        <div>
+          <label><input type="radio" name="cenario" value="ceu_limpo" required><span><svg class="icon" aria-hidden="true"><use href="icons.svg#sun"/></svg>Ensolarado</span></label>
+          <label><input type="radio" name="cenario" value="nublado" required><span><svg class="icon" aria-hidden="true"><use href="icons.svg#cloud"/></svg>Nublado</span></label>
+          <label><input type="radio" name="cenario" value="falha_painel" required><span><svg class="icon" aria-hidden="true"><use href="icons.svg#alert"/></svg>Falha no painel</span></label>
+        </div>
+      </fieldset>
+      <p class="simulation-summary" id="simulation-summary" role="status">Selecione o horário e o cenário.</p>
+      <button class="btn-primary" id="simulation-start" type="submit" disabled>Iniciar simulação</button>
+    </form>
+  </dialog>
+  <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"
+    integrity="sha384-kzavj5fiMwLKzzD1f8S7TeoVIEi7uKHvbTA3ueZkrzYq75pNQUiUi6Dy98Q3fxb0" crossorigin="anonymous"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
   <script src="api-client.js"></script>
   <script src="solar-view.js"></script>

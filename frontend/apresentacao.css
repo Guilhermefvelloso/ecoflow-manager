@@ -6,9 +6,22 @@
   --accent: #68edac; --line: #376352; --surface: #0b2118; --max: 1480px;
 }
 [data-theme="light"] {
-  color-scheme: light; --page: #eff6ef; --ink: #122c23; --muted: #36574b;
-  --accent: #0a734d; --line: #81aa99; --surface: #e3f0e8;
+  color-scheme: light; --page: #f2f4e9; --ink: #172f26; --muted: #365448;
+  --accent: #0c613f; --line: #6e8978; --surface: #e4eedf; --sunlight: #fff3cb;
 }
+[data-theme="light"] .film {
+  background: radial-gradient(ellipse at 61% 17%, var(--sunlight), transparent 48%),
+              radial-gradient(ellipse at 59% 76%, #c6e8d3, transparent 55%), var(--page);
+}
+[data-theme="light"] .enter {
+  color: var(--page); background: var(--accent);
+  box-shadow: 0 4px 16px rgb(28 77 48 / 13%);
+}
+[data-theme="light"] .enter:hover { background: #08492e; }
+[data-theme="light"] .architecture {
+  background: radial-gradient(ellipse at 80% 14%, var(--sunlight), transparent 48%), var(--surface);
+}
+[data-theme="light"] :is(.architecture-panel, .story-photo) { box-shadow: 0 6px 20px rgb(39 73 47 / 12%); }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.65 Manrope, "Segoe UI", sans-serif; }
 a { color: inherit; text-underline-offset: .24em; }

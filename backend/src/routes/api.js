@@ -40,6 +40,10 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     if (!installation) throw httpError(404, "Instalação não encontrada.");
     res.json({ data: [installation] });
   }));
+  app.put("/api/instalacoes", adminOnly, requireJson, jsonBody, asyncRoute(async (req, res) => {
+    const { installationId } = select(req, [], { source: false });
+    res.json({ data: [await monitoring.updateInstallation(installationId, validation.installationSettings(req.body))] });
+  }));
 
   app.get("/api/dados", asyncRoute(async (req, res) => {
     const { installationId, source } = select(req);
@@ -66,6 +70,7 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
   app.post("/api/simular", simulationOnly, requireJson, jsonBody, asyncRoute(async (req, res) => {
     select(req, [], { source: false });
     if (!validScenario(req.body)) throw httpError(400, "Cenário de simulação inválido.");
+    if (req.body.cenario !== "reset" && !req.body.hora) throw httpError(400, "Informe o horário do cenário.");
     await monitoring.simulate(req.body.cenario, req.body.hora);
     res.json({ status: "ok", cenario: req.body.cenario });
   }));
@@ -101,6 +106,34 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
   app.get("/api/estimativas", asyncRoute(async (req,res) => {
     const {installationId}=select(req,[],{source:false});
     res.json(await monitoring.solar(installationId));
+  }));
+
+  app.get("/api/admin/meteorologia", adminOnly, asyncRoute(async (req, res) => {
+    const { installationId } = select(req, [], { source: false });
+    const now = Date.now();
+    const since = new Date(Math.floor(now / 60000) * 60000 - 86400000).toISOString();
+    const [categories, { jobs, block }, geocodingBlock] = await Promise.all([
+      repository.weatherRequestSummary(since), monitoring.weatherState(installationId),
+      repository.loadWeatherBackoff("geocoding-api.open-meteo.com"),
+    ]);
+    const totals = { requests: 0, errors: 0, rateLimited: 0, cacheHits: 0, deduplicated: 0, deferred: 0, estimatedUnits: 0 };
+    for (const { category, total, estimatedUnits } of categories) {
+      if (category.startsWith("http_")) totals.requests += total;
+      if (category === "http_error" || category === "http_429") totals.errors += total;
+      if (category === "http_429") totals.rateLimited += total;
+      if (category.endsWith("_cache")) totals.cacheHits += total;
+      if (category.endsWith("_deduplicated")) totals.deduplicated += total;
+      if (category.endsWith("_backoff")) totals.deferred += total;
+      totals.estimatedUnits += estimatedUnits;
+    }
+    const providerBackoff = { forecast: block?.retryAt ?? null, geocoding: geocodingBlock?.retryAt ?? null };
+    const attempts = Object.fromEntries(["climate", "forecast", "solar", "history", "extra"].map(job => {
+      const row = jobs[job];
+      const values = [row?.retryAt, row?.leaseUntil, job === "extra" ? null : providerBackoff.forecast]
+        .filter(value => Date.parse(value) > now).sort();
+      return [job, values.at(-1) ?? null];
+    }));
+    res.json({ since, totals, categories, providerBackoff, nextAllowedAt: attempts });
   }));
 
   app.get("/api/medicoes", asyncRoute(async (req, res) => {
@@ -152,6 +185,10 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
       throw httpError(400, "Informe uma cidade entre 2 e 120 caracteres válidos.");
     }
     const queryKeys = Object.keys(req.query);
+    if (req.query.sugestoes === "1" && queryKeys.length === 1) {
+      if (nome.length < 3) throw httpError(400, "Informe pelo menos três caracteres.");
+      return res.json({ data: await weatherClient.findCities(nome) });
+    }
     if (queryKeys.some(key => !["lat", "lon"].includes(key))) throw httpError(400, "Parâmetro de consulta não permitido.");
     let local;
     if (queryKeys.includes("lat") || queryKeys.includes("lon")) {

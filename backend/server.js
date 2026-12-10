@@ -37,6 +37,7 @@ function createEcoflowServer({ config = readConfig(), repository,
   let closing;
 
   app.disable("x-powered-by");
+  app.set("query parser", "simple");
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");

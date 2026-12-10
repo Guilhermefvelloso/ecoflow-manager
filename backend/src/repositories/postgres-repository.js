@@ -102,6 +102,25 @@ function createPostgresRepository(pool) {
       } finally { client?.release(discard); }
     },
     getInstallation: id => one("SELECT * FROM installations WHERE id = $1", [id]),
+    updateInstallation(id, input) {
+      const { name, timezone, latitude, longitude, panelCount, panelPowerWp, tiltDeg, azimuthDeg,
+        performanceRatio, tariffPerKwh, investment, settingsRevision } = input;
+      return one(`UPDATE installations SET name=$2, timezone=$3, latitude=$4, longitude=$5,
+        panel_count=$6, panel_power_wp=$7, installed_power_w=coalesce($6::integer * $7::float8,installed_power_w),
+        tilt_deg=$8, azimuth_deg=$9, performance_ratio=$10, tariff_per_kwh=$11, investment=$12,
+        settings_revision=settings_revision+1,
+        model_changed_at=CASE WHEN ROW(latitude,longitude,tilt_deg,azimuth_deg,installed_power_w,performance_ratio)
+          IS DISTINCT FROM ROW($4::float8,$5::float8,$8::float8,$9::float8,coalesce($6::integer * $7::float8,installed_power_w),$10::float8)
+          THEN statement_timestamp() ELSE model_changed_at END,
+        weather_changed_at=CASE WHEN ROW(latitude,longitude,timezone) IS DISTINCT FROM ROW($4::float8,$5::float8,$3::varchar)
+          THEN statement_timestamp() ELSE weather_changed_at END,
+        geometry_changed_at=CASE WHEN ROW(latitude,longitude,tilt_deg,azimuth_deg)
+          IS DISTINCT FROM ROW($4::float8,$5::float8,$8::float8,$9::float8)
+          THEN statement_timestamp() ELSE geometry_changed_at END
+        WHERE id=$1 AND settings_revision=$13 RETURNING *`,
+      [id, name, timezone, latitude, longitude, panelCount, panelPowerWp, tiltDeg, azimuthDeg,
+        performanceRatio, tariffPerKwh, investment, settingsRevision]);
+    },
     listInstallations: () => many("SELECT * FROM installations ORDER BY created_at, id", []),
     createInstallation: input => insertInstallation(input),
     getDevice: id => one("SELECT * FROM devices WHERE id = $1", [id]),
@@ -172,26 +191,29 @@ function createPostgresRepository(pool) {
              coalesce(sum(right_s - left_s), 0) AS seconds FROM clipped`,
       [site, device, source, new Date(from).toISOString(), new Date(to).toISOString()]);
     },
-    async saveSolar(id, rows, client) {
+    async saveSolar(id, rows, client, preserveExisting = false) {
       await query(`INSERT INTO solar_estimates(installation_id,end_at,kind,generated_at,power_w,irradiance,assumptions)
         SELECT $1,r."endAt",r.kind,r."generatedAt",r."powerW",r.irradiance,r.assumptions FROM jsonb_to_recordset($2::jsonb)
         AS r("endAt" timestamptz,kind text,"generatedAt" timestamptz,"powerW" float8,irradiance float8,assumptions jsonb)
         ON CONFLICT (installation_id,end_at,kind) DO UPDATE SET generated_at=excluded.generated_at,power_w=excluded.power_w,
-        irradiance=excluded.irradiance,assumptions=excluded.assumptions WHERE solar_estimates.generated_at < excluded.generated_at`,
-      [id, JSON.stringify(rows)], client);
+        irradiance=excluded.irradiance,assumptions=excluded.assumptions
+        WHERE NOT $3::boolean AND solar_estimates.generated_at < excluded.generated_at`,
+      [id, JSON.stringify(rows), preserveExisting], client);
     },
-    latestSolar(id) {
+    latestSolar(id, geometry = null) {
       return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates WHERE installation_id=$1
+        AND ($2::jsonb IS NULL OR (kind='forecast' AND assumptions @> $2::jsonb))
         AND generated_at=(SELECT coalesce(max(generated_at) FILTER (WHERE kind='forecast'), max(generated_at))
-                          FROM solar_estimates WHERE installation_id=$1) ORDER BY end_at`,[id]);
+                          FROM solar_estimates WHERE installation_id=$1 AND ($2::jsonb IS NULL OR assumptions @> $2::jsonb))
+        ORDER BY end_at`, [id, geometry === null ? null : JSON.stringify(geometry)]);
     },
     solarHistory(id, assumptions, from) {
       return many(`SELECT end_at,kind,generated_at,power_w,irradiance,assumptions FROM solar_estimates
-        WHERE installation_id=$1 AND kind='historical' AND end_at>$3 AND assumptions @> $2::jsonb ORDER BY end_at`,
-      [id, JSON.stringify(assumptions), from]);
+        WHERE installation_id=$1 AND kind='historical' AND end_at>$3 AND ($2::jsonb IS NULL OR assumptions @> $2::jsonb) ORDER BY end_at`,
+      [id, assumptions === null ? null : JSON.stringify(assumptions), from]);
     },
     loadWeather(id, locationKey) {
-      return one("SELECT fetched_at,climate,forecast FROM weather_snapshots WHERE installation_id=$1 AND location_key=$2", [id, locationKey]);
+      return one("SELECT fetched_at,climate,forecast FROM weather_snapshots WHERE installation_id=$1 AND (location_key=$2 OR (location_key::jsonb - 3)=($2::jsonb - 3))", [id, locationKey]);
     },
     saveWeather(id, locationKey, snapshot) {
       return query(`INSERT INTO weather_snapshots (installation_id, location_key, fetched_at, climate, forecast)
@@ -203,47 +225,56 @@ function createPostgresRepository(pool) {
     loadWeatherBackoff(host) {
       return one("SELECT retry_at FROM weather_provider_backoff WHERE host=$1 AND retry_at>now()", [host]);
     },
-    loadWeatherJobs(id, key) {
-      return many("SELECT job,completed_slot,fetched_at,retry_at,failure,failures,lease_until,payload FROM weather_jobs WHERE installation_id=$1 AND location_key=$2", [id, key]);
+    loadWeatherJobs(id, keys, includeSolar = true) {
+      return many(`SELECT job,location_key,completed_slot,fetched_at,retry_at,failure,failures,lease_until,touched_at,
+        CASE WHEN job='solar' AND NOT $3 THEN NULL ELSE payload END AS payload,
+        CASE WHEN job='solar' THEN payload -> -1 ->> 0 END AS valid_through
+        FROM weather_regions WHERE installation_id=$1 AND location_key IN (SELECT jsonb_array_elements($2::jsonb))`,
+      [id, JSON.stringify([keys].flat().map(key => JSON.parse(key))), includeSolar]);
     },
     claimWeatherJob(id, job, key, slot, now) {
-      const token = randomUUID();
-      return one(`INSERT INTO weather_jobs (installation_id,job,location_key,lease_token,lease_until)
-        VALUES ($1,$2,$3,$6,$5::timestamptz + interval '2 minutes')
-        ON CONFLICT (installation_id,job) DO UPDATE SET
-          completed_slot=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.completed_slot END,
-          fetched_at=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.fetched_at END,
-          payload=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.payload END,
-          failures=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.failures ELSE 0 END,
-          failure=CASE WHEN weather_jobs.location_key=$3 THEN weather_jobs.failure END,
-          retry_at=NULL, location_key=$3, lease_token=$6, lease_until=excluded.lease_until
-        WHERE (weather_jobs.lease_until IS NULL OR weather_jobs.lease_until <= $5)
-          AND (weather_jobs.location_key<>$3 OR ((weather_jobs.completed_slot IS NULL OR weather_jobs.completed_slot<$4)
-            AND (weather_jobs.retry_at IS NULL OR weather_jobs.retry_at<=$5)))
-        RETURNING lease_token,failures,payload`, [id, job, key, slot, now, token]);
+      return one(`INSERT INTO weather_regions (installation_id,job,location_key,lease_token,lease_until,touched_at)
+        VALUES ($1,$2,$3::jsonb,$6,$5::timestamptz + interval '2 minutes',$5)
+        ON CONFLICT (installation_id,job,location_key) DO UPDATE SET
+          retry_at=NULL, lease_token=$6, lease_until=excluded.lease_until, touched_at=$5
+        WHERE (weather_regions.lease_until IS NULL OR weather_regions.lease_until <= $5)
+          AND (weather_regions.completed_slot IS NULL OR weather_regions.completed_slot<$4)
+          AND (weather_regions.retry_at IS NULL OR weather_regions.retry_at<=$5)
+        RETURNING lease_token,failures,payload`, [id, job, key, slot, now, randomUUID()]);
     },
     async finishWeatherJob(id, job, token, result) {
-      const sql = `UPDATE weather_jobs SET
+      return (await query(`UPDATE weather_regions SET
         completed_slot=coalesce($4,completed_slot), fetched_at=coalesce($5,fetched_at),
         payload=coalesce($6::jsonb,payload), retry_at=$7, failure=$8, failures=$9,
         lease_token=NULL, lease_until=NULL
-        WHERE installation_id=$1 AND job=$2 AND lease_token=$3`;
-      const values = [id, job, token, result.completedSlot, result.fetchedAt,
-        result.payload == null ? null : JSON.stringify(result.payload), result.retryAt, result.failure, result.failures ?? 0];
-      if (!result.solarRows) return (await query(sql, values)).rowCount > 0;
-      const client = await connect();
-      try {
-        await query("BEGIN", [], client);
-        const saved = (await query(sql, values, client)).rowCount > 0;
-        if (saved) await repository.saveSolar(id, result.solarRows, client);
-        await query("COMMIT", [], client);
-        return saved;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw error;
-      } finally {
-        client.release();
-      }
+        WHERE installation_id=$1 AND job=$2 AND lease_token=$3`,
+      [id, job, token, result.completedSlot, result.fetchedAt, result.payload == null ? null : JSON.stringify(result.payload),
+        result.retryAt, result.failure, result.failures ?? 0])).rowCount > 0;
+    },
+    reserveExtraWeather(id, now, next) {
+      return one(`INSERT INTO weather_regions (installation_id,job,location_key,retry_at,touched_at)
+        VALUES ($1,'extra','[]',$3,$2)
+        ON CONFLICT (installation_id,job,location_key) DO UPDATE SET retry_at=$3,touched_at=$2
+        WHERE least(weather_regions.retry_at,
+          weather_regions.touched_at + (excluded.retry_at - excluded.touched_at)) <= $2
+        RETURNING retry_at`, [id, now, next]);
+    },
+    pruneWeatherRegions(id, keys, before) {
+      return query(`DELETE FROM weather_regions WHERE installation_id=$1 AND touched_at<$3
+        AND location_key NOT IN (SELECT jsonb_array_elements($2::jsonb))`, [id, JSON.stringify(keys.map(JSON.parse)), before]);
+    },
+    async recordWeatherRequest(bucket, operation, category, units) {
+      await query(`INSERT INTO weather_request_counts (bucket,operation,category,total,estimated_units)
+        VALUES ($1,$2,$3,1,$4) ON CONFLICT (bucket,operation,category) DO UPDATE SET
+        total=weather_request_counts.total+1, estimated_units=weather_request_counts.estimated_units+$4`,
+      [bucket, operation, category, units]);
+    },
+    pruneWeatherRequests(before) {
+      return query("DELETE FROM weather_request_counts WHERE bucket<$1", [before]);
+    },
+    weatherRequestSummary(since) {
+      return many(`SELECT operation,category,sum(total)::int AS total,sum(estimated_units) AS estimated_units
+        FROM weather_request_counts WHERE bucket >= $1 GROUP BY operation,category ORDER BY operation,category`, [since]);
     },
     saveWeatherBackoff(host, retryAt) {
       return query(`INSERT INTO weather_provider_backoff(host,retry_at) VALUES ($1,$2)

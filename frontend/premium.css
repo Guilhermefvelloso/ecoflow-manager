@@ -9,13 +9,6 @@
   --sans:Inter,"Segoe UI",system-ui,sans-serif; --display:Manrope,"Segoe UI Variable Display","Segoe UI",sans-serif;
   --mono:"Cascadia Mono",Consolas,monospace; --radius:18px; --rail:224px; --pad:clamp(18px,2.5vw,42px);
 }
-[data-theme="light"] {
-  color-scheme:light;
-  --bg:#f2f5f2; --bg2:#fff; --bg3:#edf2ee; --bg4:#e1e9e3; --border:#ccd8d2; --control:#758a80;
-  --grid:#dce5df; --text:#172a25; --text2:#4f6760; --text3:#60766b;
-  --verde:#006849; --verde2:#188161; --amber:#865509; --red:#aa363b; --blue:#176c94;
-  --rail-bg:#f9fbf8; --wash:#dceee4; --hero:#d5eee1; --shadow:0 8px 26px #21392e0c;
-}
 [data-rail="closed"] { --rail:74px; }
 html { scroll-padding-top:16px; }
 body { margin:0; padding:0 0 0 var(--rail); font:400 16px/1.5 var(--sans); transition:padding-left .18s ease, background-color .18s; }
@@ -45,6 +38,23 @@ button, input, select { font-size:inherit; }
 .ef-sidebar nav a[aria-current] { color:var(--verde); background:var(--wash); box-shadow:inset 2px 0 var(--verde); }
 .ef-bottom { border-top:1px solid var(--border); padding-top:10px; }
 .ef-bottom button { background:transparent; border:0; width:100%; }
+#ef-preferences-dialog {
+  width:min(390px,calc(100% - 28px)); max-height:calc(100dvh - 28px); margin:auto; padding:20px;
+  color:var(--text); background:var(--bg2); border:1px solid var(--control); border-radius:16px; box-shadow:var(--shadow);
+}
+#ef-preferences-dialog::backdrop { background:rgb(2 13 14 / 58%); }
+#ef-preferences-dialog[open] { animation:ef-preferences-in 160ms ease-out both; }
+@keyframes ef-preferences-in { from { opacity:.56; transform:translateY(6px); } }
+#ef-preferences-dialog header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+#ef-preferences-dialog h2 { font-size:1.36rem; }
+#interface-settings label {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(126px,auto); align-items:center; gap:10px;
+  padding-block:10px; border-bottom:1px solid var(--border); font-size:.89rem;
+}
+#interface-settings select { min-height:44px; padding:7px; color:var(--text); background:var(--bg3); border:1px solid var(--control); border-radius:9px; }
+#preference-feedback { color:var(--text2); font-size:.77rem; }
+#preference-feedback:not(:empty) { margin-top:10px; }
+@media(prefers-reduced-motion:reduce) { #ef-preferences-dialog[open] { animation:none; } }
 .ef-bar { justify-content:space-between; gap:12px; padding:12px var(--pad); min-height:64px; border-bottom:1px solid var(--border); }
 .ef-crumb,.ef-tools { gap:14px; color:var(--text2); font-size:13px; }
 .ef-crumb i { color:var(--text3); font-style:normal; }
@@ -129,16 +139,14 @@ dialog::backdrop { background:#041115a8; }
 .solar-method, .solar-actions { font-size: .85rem; color: var(--text2); margin: 10px 0; line-height: 1.55; }
 .solar-outlook summary { cursor: pointer; padding-block: 8px; }
 .solar-actions a { color: var(--verde); }
-.solar-actions button, .sim-clock input { background: var(--bg3); color: var(--text); border: 1px solid var(--control); border-radius: 9px; padding: 8px 12px; }
+.solar-actions button { background: var(--bg3); color: var(--text); border: 1px solid var(--control); border-radius: 9px; padding: 8px 12px; }
 .solar-actions button:not(:disabled):hover { border-color: var(--verde); }
-.solar-actions button:disabled, .dash-menu button:disabled { opacity: .6; cursor: default; }
-.sim-clock { display: grid; padding: 8px; font-size: .82rem; }
+.solar-actions button:disabled { opacity: .6; cursor: default; }
 .metric-delta, .hist-msg { font-size: .83rem; }
 .panel-cell.sem-dados { border: 1px dashed var(--border); }
 
 /* Instrumentos solares */
 :root,[data-theme="dark"] { --bg:#101b24; --bg2:#162731; --bg3:#20323a; --rail-bg:#0d1820; --verde:#73e0b0; --display:"Barlow Semi Condensed","Segoe UI Variable Display","Segoe UI",sans-serif; }
-[data-theme="light"] { --bg:#edf1ee; --bg2:#fbfcf8; --bg3:#e8eeea; --rail-bg:#f4f6f1; --verde:#006b50; }
 ::selection { background:#b8ebcb; color:#11352a; }
 .ef-eva { text-decoration:none; }
 .ef-bar .ef-crumb strong { font-weight:550; }

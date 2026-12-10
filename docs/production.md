@@ -59,6 +59,32 @@ ALTER ROLE ecoflow_app SET statement_timeout = '15s';
 
 Para atualizar uma instalação existente, mantenha a role e a URL atuais. Em uma janela autorizada, verifique o ponto de restauração e execute as migrations pendentes pelo comando de produção acima. Se a `003_weather_cache.sql` já está aplicada, basta a `004_weather_schedule.sql` e, como proprietário, `GRANT SELECT, INSERT, UPDATE ON public.weather_jobs TO ecoflow_app;`. Confirme a permissão antes do deploy do backend. A migration acrescenta uma tabela sem reescrever as anteriores. Os snapshots da 003 continuam disponíveis como base anterior até cada novo ciclo bem-sucedido, e a versão anterior pode voltar a operar com o schema ampliado.
 
+Com a migration `004_weather_schedule.sql` já aplicada, a personalização da instalação requer a migration aditiva `005_installation_settings.sql`. Ela mantém as potências e demais parâmetros existentes. A quantidade e a potência por placa começam como desconhecidas. Conceda somente a atualização das colunas que a operação autenticada precisa escrever:
+
+```sql
+GRANT UPDATE (name, timezone, latitude, longitude, installed_power_w, tariff_per_kwh,
+    investment, tilt_deg, azimuth_deg, performance_ratio, panel_count, panel_power_wp,
+    settings_revision, model_changed_at, weather_changed_at, geometry_changed_at)
+ON public.installations TO ecoflow_app;
+```
+
+As atualizações meteorológicas extraordinárias requerem a migration aditiva `006_regional_weather.sql`. Ela preserva a tabela `weather_jobs` e copia o estado compatível para `weather_regions`. A role usa `DELETE` nas duas novas tabelas somente para a retenção do cache e dos agregados. Valide o grant com a conexão limitada antes do deploy:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.weather_regions, public.weather_request_counts TO ecoflow_app;
+```
+
+Na janela autorizada, confirme ponto de restauração no Neon e deploys automáticos desativados. Aplique as migrations pendentes, incluindo 005 e 006, e valide as permissões. Publique o commit da `main` no GitHub e selecione esse hash no Render. Valide `/healthz`, `/api/health`, `/api/clima`, `/api/previsao`, `/api/estimativas` e `/api/admin/meteorologia`. Em seguida, publique o mesmo hash na Vercel. Valide as sete telas, as preferências, a simulação e a identificação de dados antigos. Uma troca de localização em produção requer uma alteração administrativa autorizada nos dados públicos da instalação. Os testes locais cobrem a troca e o retorno ao cache com respostas controladas.
+
+Para consultar o resumo em uma sessão administrativa local que já tenha a chave disponível no ambiente, use PowerShell com `ECOFLOW_API_ORIGIN` apontando para a origem da API:
+
+```powershell
+Invoke-RestMethod -Uri "${env:ECOFLOW_API_ORIGIN}/api/admin/meteorologia" `
+  -Headers @{ 'X-Admin-Key' = $env:ADMIN_API_KEY }
+```
+
+Ao diagnosticar HTTP 429, compare a contagem efetiva com as decisões adiadas, confirme `providerBackoff` e correlacione o horário com os logs `open_meteo`. Consulte a próxima tentativa prevista sem forçar uma nova busca. Os testes deste ciclo simulam o provedor, incluem reinício e usam schemas isolados em PostgreSQL local.
+
 As consultas e transações de ingestão funcionam com PgBouncer em modo transacional. No endpoint com pooling o limite de execução do PostgreSQL vem da role. A API usa também um limite de leitura no cliente. Em uma conexão nova dessa role, confira `SELECT current_database(), current_user, current_schema();` e `SHOW statement_timeout;`. O valor esperado é `15s`. A aplicação dispensa acesso à tabela `schema_migrations`. [Pooling no Neon](https://neon.com/docs/connect/connection-pooling)
 
 ## 3. Configurar o Render
@@ -115,9 +141,9 @@ O comando apenas gera os arquivos. A origem de exemplo é reservada para testes.
 
 - **Saúde.** O Render consulta `/healthz`, que passa a responder após o bootstrap e não acorda o banco. Para diagnóstico de ponta a ponta, `GET /api/health` consulta a instalação e retorna 503 se a persistência falhar. Evite sondar essa segunda rota continuamente.
 - **Suspensão.** No Free, o Render pode suspender após 15 minutos sem tráfego de entrada. A primeira requisição pode levar cerca de um minuto. O frontend publicado admite até 90 segundos por requisição. O Neon Free suspende o compute após cinco minutos ociosos. Páginas abertas, tráfego WebSocket e telemetria podem manter os serviços ativos. Confira CU-horas, armazenamento e transferência no projeto. [Render Free](https://render.com/docs/free) · [Neon Free](https://neon.com/docs/introduction/plans) · [Suspensão do Neon](https://neon.com/docs/introduction/scale-to-zero)
-- **Tarefas.** O backend executa os horários no fuso da instalação. Clima atual roda a cada 15 minutos e leva somente as condições atuais e uma hora de UV. Previsão de sete dias e estimativas solares rodam às 00h, 06h, 12h e 18h, em consultas independentes. O ciclo solar usa uma janela curta para cobrir o dia civil completo. O histórico roda à meia-noite, com uma faixa para lacunas do dia anterior e, quando necessário, outra faixa de até sete dias com cursor rotativo no mês anterior e no atual. As leituras do site e botões da instalação consultam somente o PostgreSQL. Ao iniciar após suspensão, o Render roda a última janela pendente de cada ciclo, sem reproduzir as intermediárias. `weather_jobs` guarda snapshots, janelas, leases e retentativas, e `weather_provider_backoff` mantém o `Retry-After` por host. Mantenha uma instância para a simulação e as salas Socket.IO. Não há chamadas para manter a instância acordada.
+- **Tarefas.** O backend usa o fuso da instalação. O clima roda a cada 15 minutos e as consultas independentes de previsão e irradiância rodam às 00h, 06h, 12h e 18h. O histórico roda à meia-noite com recuperação de lacunas em lotes curtos. Leituras do site consultam o PostgreSQL. O salvamento administrativo inicia a atualização extraordinária quando a fila permite. Entre lotes que precisam de rede, vale um intervalo mínimo de 15 segundos, além dos bloqueios do provedor. Ao sair de suspensão, o backend usa as janelas vigentes. `weather_regions` guarda cache, janelas, leases e retentativas, e `weather_provider_backoff` mantém o `Retry-After` por host. Mantenha uma instância para a simulação e as salas Socket.IO.
 - **Orçamento de chamadas.** Em 24 horas com o serviço acordado, uma instalação faz até 96 chamadas curtas de clima, 4 de previsão, 4 de irradiância e 0–2 de recuperação histórica, antes de retentativas. São até 106 chamadas HTTP, contra cerca de 168 (144 de clima combinado e 24 de irradiância) com demanda contínua na versão anterior, mais eventuais buscas históricas. O descanso do Render, falhas e buscas explícitas de outras cidades mudam esses números. O provedor pode ponderar consultas extensas de forma diferente da contagem HTTP.
-- **Meteorologia.** Na volta do processo, o backend recupera o último clima e previsão válidos do PostgreSQL. A interface identifica a idade e a API expõe `meteorologia.stale`, `meteorologia.fetchedAt` e os cabeçalhos `X-Weather-Stale` e `X-Weather-Fetched-At` nas rotas dedicadas. Os logs `open_meteo`, `weather_cache` e `solar_cache` distinguem rede, tempo limite, HTTP do provedor, payload e persistência. O bloqueio de `Retry-After` fica no PostgreSQL e sobrevive ao reinício.
+- **Meteorologia.** Na volta do processo, o backend recupera os últimos dados regionais válidos do PostgreSQL. A interface identifica a idade e a API expõe `meteorologia.stale`, `meteorologia.fetchedAt` e os cabeçalhos `X-Weather-Stale` e `X-Weather-Fetched-At`. Os logs `open_meteo` e `weather_schedule` distinguem rede, tempo limite, HTTP do provedor, payload e persistência.
 - **Volume de dados.** Uma simulação ou um ESP32 enviando a cada três segundos pode gerar cerca de 28.800 medições por dia. A aplicação conserva o histórico e seus índices. Encerre demonstrações pelo painel. A 0,25 CU contínua, 30 dias consomem cerca de 180 CU-horas, acima das 100 CU-horas mensais do projeto Free. Planeje a coleta contínua considerando também armazenamento, tráfego e períodos sem cobertura. [Cotas do Neon](https://neon.com/docs/introduction/plans)
 - **Clima.** Open-Meteo continua atendendo clima, geocodificação e irradiância. O endpoint aberto é de uso não comercial, com limite publicado de 10.000 chamadas por dia. As buscas por cidade também consomem a cota. Atribuição e indicação de dados antigos continuam visíveis. [Planos Open-Meteo](https://open-meteo.com/en/pricing)
 - **ESP32.** Configure a URL HTTPS completa de ingestão do Render, terminada em `/api/dados`, em `BACKEND_URL`. Configure também a CA raiz em `API_ROOT_CA`, sincronização NTP e a chave de dispositivo em `firmware/config.h`. O timeout HTTP do firmware é de cinco segundos. Durante uma partida a frio pode haver amostras perdidas, pois o firmware atual não mantém fila durável de reenvio.

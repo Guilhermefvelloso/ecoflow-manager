@@ -124,7 +124,6 @@ test("consulta simultânea, reinício e falha externa preservam a série meteoro
   assert.equal(a.generatedAt, b.generatedAt);
   assert.equal((await query(monitoring(provider))).current.powerW, 0);
   assert.equal(calls, 1);
-  const stored = await repository.latestSolar(config.installationId);
   t.mock.timers.setTime(now + 2 * HOUR);
   assert.equal((await query(monitoring(provider))).stale, false);
   t.mock.timers.setTime(Date.parse("2026-12-05T15:00:00Z"));
@@ -132,10 +131,10 @@ test("consulta simultânea, reinício e falha externa preservam a série meteoro
   await down.refreshWeather();
   const stale = await query(down);
   assert.equal(stale.stale, true);
-  assert.equal(stale.generatedAt, stored[0].generatedAt);
+  assert.equal(stale.generatedAt, a.generatedAt);
   assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"real"}), []);
   assert.deepEqual(await repository.listMeasurements(config.installationId,{source:"simulated"}), []);
-  repository.latestSolar = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
+  repository.loadWeatherJobs = async () => { throw Object.assign(new Error("Persistência indisponível"), { statusCode:503 }); };
   await assert.rejects(query(monitoring(provider)), {statusCode:503});
 });
 
@@ -182,7 +181,7 @@ test("renovação solar usa janela curta e corrige apenas lacunas no mês anteri
   assert.ok(calls[2][2] - gap <= 7 * 24 * HOUR);
   assert.ok(Math.abs(firstRead.monthlyKWh - 612) < 1e-8);
   assert.equal(firstRead.generatedAt, new Date(now).toISOString());
-  assert.equal((await repository.latestSolar(config.installationId))[0].kind, "forecast");
+  assert.equal(firstRead.hours[0].kind, "forecast");
   t.mock.timers.setTime(now + 2 * HOUR);
   const later = start();
   await later.refreshWeather();

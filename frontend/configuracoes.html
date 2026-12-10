@@ -3,32 +3,165 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Configurações · EcoFlow Manager</title>
+  <title>Minha instalação · EcoFlow Manager</title>
   <script src="shell.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="premium.css">
   <link rel="stylesheet" href="analise.css">
 
   <link rel="stylesheet" href="cinematic.css">
+  <link rel="stylesheet" href="installation.css">
+  <link rel="stylesheet" href="daylight.css">
   <script defer src="motion.js"></script>
 </head>
 <body>
   <div id="app-shell"></div>
   <main id="conteudo" class="workspace">
-    <header class="report-heading"><div><h1>Configurações</h1><p>Preferências de exibição salvas neste navegador.</p></div></header>
-
-    <form id="interface-settings" class="report-panel settings-page">
-      <h2>Preferências da interface</h2>
-      <label for="appearance"><span>Aparência<small>O modo automático acompanha o tema do sistema.</small></span>
-        <select id="appearance" name="appearance"><option value="">Seguir o sistema</option><option value="dark">Escuro</option><option value="light">Claro</option></select></label>
-      <label for="navigation"><span>Menu no desktop<small>Em telas menores, use o botão de navegação.</small></span>
-        <select id="navigation" name="navigation"><option value="">Adaptar à tela</option><option value="open">Expandido</option><option value="closed">Recolhido</option></select></label>
-      <label for="sound"><span>Som dos alertas<small>Aviso sonoro para novos alertas na Visão Geral.</small></span>
-        <input type="checkbox" name="sound" id="sound"></label>
-      <p role="status" id="preference-feedback"></p>
-    </form>
+    <div class="installation-settings">
+      <header class="report-heading"><div><h1>Minha instalação</h1><p>Parâmetros públicos usados nas estimativas, na economia e na simulação.</p></div></header>
+      <section class="installation-summary" aria-label="Resumo da instalação">
+        <p id="installation-saved-label">Configuração cadastrada</p>
+        <dl class="installation-indicators">
+        <div><svg class="icon" aria-hidden="true"><use href="icons.svg#zap"/></svg><dt>Potência instalada</dt><dd id="installation-power">—</dd></div>
+        <div><svg class="icon" aria-hidden="true"><use href="icons.svg#activity"/></svg><dt>Fator de desempenho</dt><dd id="installation-performance">—</dd></div>
+        <div><svg class="icon" aria-hidden="true"><use href="icons.svg#panels"/></svg><dt>Quantidade de placas</dt><dd id="installation-count">—</dd></div>
+        <div><svg class="icon" aria-hidden="true"><use href="icons.svg#savings"/></svg><dt>Tarifa de energia</dt><dd id="installation-tariff">—</dd></div>
+        </dl>
+      </section>
+      <div class="installation-layout">
+        <section class="report-panel installation-form-panel" aria-labelledby="installation-title">
+          <h2 id="installation-title">Configuração básica</h2>
+          <div id="installation-feedback" class="installation-feedback" role="status"></div>
+          <button id="installation-reload" class="tab" type="button" hidden>Recarregar dados da instalação</button>
+          <form id="installation-form" novalidate>
+            <fieldset disabled>
+              <legend><svg class="icon" aria-hidden="true"><use href="icons.svg#panels"/></svg> Equipamentos fotovoltaicos</legend>
+              <div class="installation-grid">
+                <label>Quantidade de placas <input class="input-field" id="panelCount" name="panelCount" type="number" min="1" max="100000" step="1" aria-describedby="panel-count-help"><small id="panel-count-help">Deixe a composição em branco se não souber quais placas foram instaladas.</small></label>
+                <label>Potência nominal por placa
+                  <select class="input-field" name="powerOption" aria-describedby="panel-power-help">
+                    <option value="">Desconhecida</option>
+                    <option value="330">330 Wp</option><option value="400">400 Wp</option><option value="450">450 Wp</option>
+                    <option value="500">500 Wp</option><option value="550">550 Wp</option><option value="555">555 Wp</option>
+                    <option value="560">560 Wp</option><option value="570">570 Wp</option><option value="580">580 Wp</option>
+                    <option value="600">600 Wp</option><option value="650">650 Wp</option><option value="700">700 Wp</option>
+                    <option value="custom">Outra potência</option>
+                  </select>
+                  <small id="panel-power-help">Opções de referência. Confira a potência nominal na etiqueta ou ficha técnica do fabricante.</small>
+                </label>
+                <div id="installation-custom-power" hidden>
+                  <label>Outra potência (Wp) <input class="input-field" id="panelPowerWp" name="panelPowerWp" type="number" min="1" max="10000" step="any"><small>Informe o valor nominal do módulo, entre 1 e 10.000 Wp.</small></label>
+                </div>
+                <div class="installation-total-power">
+                  <label for="installation-basic-total">Potência total em edição</label>
+                  <output id="installation-basic-total" for="panelCount panelPowerWp">—</output>
+                  <small id="installation-power-note">Quantidade × potência por placa.</small>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset disabled>
+              <legend><svg class="icon" aria-hidden="true"><use href="icons.svg#pin"/></svg> Localização</legend>
+              <div class="installation-grid">
+                <label>Nome da instalação <input class="input-field" name="name" type="text" maxlength="120" required><small>Nome público exibido no painel. Evite informar um endereço pessoal.</small></label>
+                <label>Buscar cidade <input class="input-field" id="installation-city-search" type="search" maxlength="120" autocomplete="off" aria-controls="installation-city-results"><small>Digite ao menos três letras e selecione uma sugestão.</small></label>
+              </div>
+              <p id="installation-city-status" role="status"></p>
+              <ul id="installation-city-results" aria-label="Sugestões de cidade" hidden></ul>
+              <p id="installation-location" class="installation-hint"><svg class="icon" aria-hidden="true"><use href="icons.svg#info"/></svg><span>—</span></p>
+            </fieldset>
+            <fieldset disabled>
+              <legend><svg class="icon" aria-hidden="true"><use href="icons.svg#savings"/></svg> Informações financeiras</legend>
+              <div class="installation-grid">
+                <label>Tarifa (R$/kWh) <input class="input-field" name="tariffPerKwh" type="number" min="0" max="10000" step="0.0001" required><small>Valor por kWh para estimar a economia.</small></label>
+                <label>Valor investido (R$) <input class="input-field" name="investment" type="number" min="0" max="10000000000000" step="0.01" required><small>Valor total usado na projeção de retorno.</small></label>
+              </div>
+            </fieldset>
+            <details id="installation-advanced">
+              <summary><svg class="icon" aria-hidden="true"><use href="icons.svg#settings"/></svg> Configuração avançada</summary>
+              <fieldset disabled>
+                <legend>Orientação e inclinação</legend>
+                <div class="installation-orientation">
+                  <div class="orientation-options">
+                    <div class="orientation-dial" role="group" aria-label="Bússola de orientação">
+                      <button type="button" class="tab" data-azimuth="180" aria-label="Norte">N</button>
+                      <button type="button" class="tab" data-azimuth="-135" aria-label="Nordeste">NE</button>
+                      <button type="button" class="tab" data-azimuth="-90" aria-label="Leste">L</button>
+                      <button type="button" class="tab" data-azimuth="-45" aria-label="Sudeste">SE</button>
+                      <button type="button" class="tab" data-azimuth="0" aria-label="Sul">S</button>
+                      <button type="button" class="tab" data-azimuth="45" aria-label="Sudoeste">SO</button>
+                      <button type="button" class="tab" data-azimuth="90" aria-label="Oeste">O</button>
+                      <button type="button" class="tab" data-azimuth="135" aria-label="Noroeste">NO</button>
+                      <span aria-hidden="true"></span>
+                    </div>
+                    <button type="button" id="installation-unknown" class="tab">Manter desconhecida</button>
+                  </div>
+                  <div class="installation-grid">
+                    <label>Inclinação (°) <input class="input-field" name="tiltDeg" type="number" min="0" max="90" step="any"><small>Ângulo em relação ao solo.</small></label>
+                    <label>Azimute (°) <input class="input-field" name="azimuthDeg" type="number" min="-180" max="180" step="any"><small>Sul 0°, leste −90°, oeste 90°, norte ±180°.</small></label>
+                    <div class="installation-angle" aria-hidden="true"><i></i></div>
+                    <p class="installation-hint"><svg class="icon" aria-hidden="true"><use href="icons.svg#info"/></svg><span>Os ângulos influenciam a luz captada. Sem os dois valores, o modelo usa irradiância horizontal como aproximação.</span></p>
+                  </div>
+                </div>
+              </fieldset>
+              <fieldset disabled>
+                <legend>Desempenho do sistema</legend>
+                <div class="installation-grid">
+                  <label>Fator de desempenho (%) <input class="input-field" name="performanceRatio" type="number" min="0.01" max="100" step="any" placeholder="85"><small>Padrão do modelo: 85%. Você pode revisar esse valor com medições reais.</small></label>
+                  <div class="performance-visual">
+                    <div><span id="installation-model-ratio">—</span><span id="installation-losses">—</span></div>
+                    <div class="performance-track" aria-hidden="true"><span></span></div>
+                    <small>Estimativa das perdas globais, distinta da eficiência de conversão dos módulos.</small>
+                  </div>
+                </div>
+              </fieldset>
+              <fieldset disabled>
+                <legend>Coordenadas e fuso horário</legend>
+                <div class="installation-grid">
+                  <label>Latitude <input class="input-field" name="latitude" type="number" min="-90" max="90" step="any" required></label>
+                  <label>Longitude <input class="input-field" name="longitude" type="number" min="-180" max="180" step="any" required></label>
+                  <label>Fuso horário <input class="input-field" name="timezone" type="text" list="installation-zones" maxlength="64" required><small>Fuso IANA usado nos horários e na virada do dia.</small></label>
+                </div>
+              </fieldset>
+            </details>
+            <div class="installation-footer">
+              <button class="tab" type="button" id="installation-discard" disabled>Descartar alterações</button>
+              <button class="btn-primary installation-save" type="submit" disabled>Salvar configuração</button>
+            </div>
+          </form>
+        </section>
+        <section class="report-panel installation-model" aria-labelledby="installation-model-title">
+          <h2 id="installation-model-title">Arranjo fotovoltaico</h2>
+          <p id="installation-preview-note" role="status">Carregando dados da instalação…</p>
+          <div class="installation-scene" aria-hidden="true">
+            <span class="scene-light"><svg class="icon" aria-hidden="true"><use href="icons.svg#sun"/></svg></span>
+            <div class="scene-floor"></div>
+            <div id="installation-panels" class="installation-panels"></div>
+            <div class="installation-compass"><b>N</b><span>L</span><span>S</span><span>O</span><i id="installation-bearing"></i></div>
+          </div>
+          <p id="installation-scene-note">Carregando composição…</p>
+          <dl class="installation-specs">
+            <div><dt>Potência por placa</dt><dd id="installation-unit">—</dd></div>
+            <div><dt>Potência total</dt><dd id="installation-total">—</dd></div>
+            <div><dt>Inclinação</dt><dd id="installation-tilt">—</dd></div>
+            <div><dt>Orientação</dt><dd id="installation-azimuth">—</dd></div>
+          </dl>
+        </section>
+      </div>
+      <datalist id="installation-zones"><option value="America/Sao_Paulo"><option value="America/Manaus"><option value="America/Recife"><option value="America/Rio_Branco"><option value="America/Noronha"><option value="UTC"></datalist>
+    </div>
   </main>
+  <dialog id="installation-auth" aria-labelledby="installation-auth-title">
+    <form id="installation-auth-form">
+      <h2 id="installation-auth-title">Salvar instalação</h2>
+      <label for="installation-admin-key">Chave de administrador</label>
+      <input id="installation-admin-key" class="input-field" type="password" autocomplete="off" required autofocus>
+      <p id="installation-auth-error" role="alert"></p>
+      <button class="btn-primary" type="submit">Confirmar alterações</button>
+      <button class="tab" type="button" id="installation-auth-cancel">Cancelar</button>
+    </form>
+  </dialog>
   <script src="api-client.js"></script>
+  <script src="installation-settings.js"></script>
   <script src="suporte.js"></script>
 </body>
 </html>

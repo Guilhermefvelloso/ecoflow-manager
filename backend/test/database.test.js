@@ -208,10 +208,51 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     const legacyWeather = { climate: { temperatura: 21 }, forecast: Array.from({ length: 7 }, () => ({})),
       fetchedAt: "2026-12-07T12:03:00.000Z" };
     await repository.saveWeather(legacySite.id, legacyKey, legacyWeather);
-    assert.deepEqual(await migrate(pool), ["004_weather_schedule.sql"]);
+    for (const name of ["004_weather_schedule.sql", "005_installation_settings.sql"]) {
+      await fs.copyFile(path.join(__dirname, "../migrations", name), path.join(previousMigrations, name));
+    }
+    assert.deepEqual(await migrate(pool, { directory: previousMigrations }), ["004_weather_schedule.sql", "005_installation_settings.sql"]);
+    await pool.query(`INSERT INTO weather_jobs (installation_id, job, location_key, completed_slot, fetched_at, payload)
+      VALUES ($1, 'forecast', $2, $3, $3, $4)`, [legacySite.id, legacyKey, legacyWeather.fetchedAt, JSON.stringify(legacyWeather.forecast)]);
+    assert.deepEqual(await migrate(pool), ["006_regional_weather.sql"]);
+    const canonical = JSON.stringify([legacySite.latitude, legacySite.longitude, legacySite.timezone]);
+    const [copiedJob] = await repository.loadWeatherJobs(legacySite.id, canonical);
+    assert.deepEqual(copiedJob.payload, legacyWeather.forecast);
+    assert.equal(copiedJob.fetchedAt, legacyWeather.fetchedAt);
+    assert.equal((await pool.query("SELECT count(*)::int AS total FROM weather_jobs")).rows[0].total, 1);
     assert.deepEqual(await repository.loadWeather(legacySite.id, legacyKey), legacyWeather);
     assert.deepEqual(await migrate(pool), []);
     assert.deepEqual(await repository.latestSolar(defaults.installationId), [solar]);
+    await t.test("configuração mantém nominal legado e grava revisão em PostgreSQL", async () => {
+      const before = await repository.getInstallation(defaults.installationId);
+      assert.equal(before.installedPowerW, 2800);
+      assert.equal(before.performanceRatio, .85);
+      assert.equal(before.panelCount, null);
+      assert.equal(before.panelPowerWp, null);
+      const { installationSettings } = require("../src/validation/requests");
+      const select = ({ name, timezone, latitude, longitude, tiltDeg, azimuthDeg, performanceRatio, tariffPerKwh, investment, settingsRevision }) =>
+        ({ name, timezone, latitude, longitude, tiltDeg, azimuthDeg, performanceRatio, tariffPerKwh, investment, settingsRevision });
+      const draft = installationSettings({ ...select(before), panelCount: 8, panelPowerWp: 412.5 });
+      const results = await Promise.all([repository.updateInstallation(before.id, draft), repository.updateInstallation(before.id, draft)]);
+      assert.equal(results.filter(Boolean).length, 1);
+      const otherPool = new Pool({ connectionString: url, options: "-c search_path=" + schema, max: 1 });
+      const other = createPostgresRepository(otherPool);
+      try {
+        const reopened = await other.getInstallation(before.id);
+        assert.equal(reopened.installedPowerW, 3300);
+        assert.equal(reopened.panelPowerWp, 412.5);
+        assert.equal(reopened.settingsRevision, 1);
+        assert.ok(reopened.modelChangedAt);
+        assert.equal(reopened.weatherChangedAt, null);
+        assert.equal(reopened.geometryChangedAt, null);
+        const cleared = await other.updateInstallation(before.id, installationSettings({
+          ...select(reopened), panelCount: null, panelPowerWp: null, tariffPerKwh: 1.15,
+        }));
+        assert.equal(cleared.installedPowerW, 3300);
+        assert.equal(cleared.modelChangedAt, reopened.modelChangedAt);
+      } finally { await other.close(); }
+      assert.deepEqual(await repository.latestSolar(defaults.installationId), [solar]);
+    });
     await t.test("lease PostgreSQL impede duplicação e persiste Retry-After entre conexões", async () => {
       const date = time => new Date(time).toISOString();
       const now = Date.parse("2026-12-07T12:15:00Z");
@@ -262,8 +303,8 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
       assert.deepEqual((await history()).map(row => row.irradiance), [600, 700, 500]);
     });
     const retryAt = new Date(Date.now() + 3600000).toISOString();
-    await repository.saveWeatherBackoff("api.open-meteo.com", retryAt);
-    await repository.saveWeatherBackoff("api.open-meteo.com", new Date().toISOString());
+    await repository.saveWeatherBackoff("geocoding-api.open-meteo.com", retryAt);
+    await repository.saveWeatherBackoff("geocoding-api.open-meteo.com", new Date().toISOString());
     await Promise.all([repository.saveSolar(defaults.installationId, [solar]), repository.saveSolar(defaults.installationId,
       [{ ...solar, generatedAt:"2026-11-16T07:30:00.000Z", powerW: 0 }])]);
     await assert.rejects(pool.query("DELETE FROM installations WHERE id = $1", [defaults.installationId]), { code: "23503" });
@@ -272,7 +313,7 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
     await repository.close();
     pool = new Pool({ connectionString: url, options: "-c search_path=" + schema, connectionTimeoutMillis: 5000, max: 1 });
     repository = createPostgresRepository(pool);
-    assert.equal((await repository.loadWeatherBackoff("api.open-meteo.com")).retryAt, retryAt);
+    assert.equal((await repository.loadWeatherBackoff("geocoding-api.open-meteo.com")).retryAt, retryAt);
     assert.equal((await repository.listMeasurements(defaults.installationId, { source: "real" })).length, 3);
     assert.equal((await repository.latestMeasurements(defaults.installationId, "real"))[0].powerW, 203);
     assert.equal((await repository.listDevices(defaults.installationId)).length, 3);
@@ -322,6 +363,28 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         assert.equal(forecast.headers.get("X-Weather-Stale"), "false");
         assert.equal((await forecast.json()).length, 7);
         assert.equal(weatherCalls, 1);
+        await apiTest.test("chaves incorretas preservam a linha e apenas a chave administrativa grava", async () => {
+          const id = defaults.installationId;
+          const before = await repository.getInstallation(id);
+          const { name, timezone, latitude, longitude, tiltDeg, azimuthDeg, performanceRatio,
+            tariffPerKwh, investment, settingsRevision } = before;
+          const body = JSON.stringify({ name, timezone, latitude, longitude, tiltDeg, azimuthDeg, performanceRatio,
+            tariffPerKwh, investment, settingsRevision, panelCount: 10, panelPowerWp: 560 });
+          const put = headers => fetch(service.base + "/api/instalacoes", {
+            method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body,
+          });
+          for (const headers of [{ "x-admin-key": "fixture incorrect" }, simulationHeaders,
+            { "x-admin-key": simulationHeaders["X-Simulation-Password"] }]) {
+            assert.equal((await put(headers)).status, 401);
+            assert.deepEqual(await repository.getInstallation(id), before);
+          }
+          const response = await put({ "x-admin-key": config.adminApiKey });
+          assert.equal(response.status, 200);
+          const { data: [saved] } = await response.json();
+          assert.equal(saved.installedPowerW, 5600);
+          assert.equal(saved.settingsRevision, settingsRevision + 1);
+          assert.deepEqual(await repository.getInstallation(id), saved);
+        });
         const response = await fetch(service.base + "/api/dados", { method: "POST",
           headers: { "Content-Type": "application/json", "x-api-key": defaults.deviceApiKey },
           body: JSON.stringify({ tensao: 40, corrente: 5, potencia: 200, temperatura: 35 }) });
@@ -365,6 +428,7 @@ test("PostgreSQL real: constraints, migrations e persistência após reabrir con
         apiTest.mock.timers.enable({ apis: ["Date"], now: restartTime });
         unavailable = true;
         service = await createRuntime();
+        assert.equal((await repository.getInstallation(defaults.installationId)).installedPowerW, 5600);
         await service.runtime.refreshMeteorology();
         const stale = await (await fetch(service.base + "/api/clima")).json();
         assert.equal(stale.temperatura, 24);

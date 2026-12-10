@@ -72,7 +72,7 @@ O shell terá sidebar recolhível, cabeçalho de página e uma área principal c
 
 | Grupo | Item | Destino e objetivo |
 | --- | --- | --- |
-| Monitoramento | Visão geral | `index.html`: operação atual, origem/frescor e alertas. |
+| Monitoramento | Painel energético | `index.html`: operação atual, origem/frescor e alertas. |
 | Monitoramento | Painéis e dispositivos | `paineis.html`: ativos medidos e manutenção. |
 | Análise | Clima e previsão | `previsao.html`: previsão, localidade consultada e hipóteses. |
 | Análise | Relatórios | `relatorios.html`: histórico, exportação e projeção financeira. |
@@ -106,9 +106,9 @@ Toda área de dados terá os estados: carregando, sucesso, vazio, erro, dados an
 
 ## 5. Plano por página
 
-### Visão geral
+### Painel energético
 
-1. Título “Visão geral” com nome/localidade da instalação, origem e última medição. Banner de demonstração quando a origem for simulada.
+1. Título “Painel energético” com nome/localidade da instalação, origem e última medição. Banner de demonstração quando a origem for simulada.
 2. Quatro KPIs prioritários: potência instantânea, energia do dia, energia do período e situação dos dispositivos. Energia só aparece quando agregada a partir de medições válidas; informar lacunas de cobertura. Economia e CO₂ ficam em seção secundária com suas premissas.
 3. Gráfico de geração ocupando oito colunas; resumo de status/alertas em quatro. Potência em W/kW e energia em kWh não dividem o mesmo eixo sem identificação explícita.
 4. Resumo de ativos monitorados e clima da instalação. Cliques levam às telas detalhadas, preservando instalação/origem/período quando aplicável.
@@ -197,7 +197,7 @@ Cada sprint é uma entrega revisável; a duração será ajustada à disponibili
 | --- | --- | --- | --- |
 | 1 — fundamentos | Inventário das quatro páginas/estados, tokens, tipografia, ícones e wireframes claro/escuro. | Revisão deste plano e confirmação da semântica de métricas. | Matrizes de estados, contraste e componentes completas; nenhum dado necessário sem origem definida. |
 | 2 — shell | Sidebar, cabeçalho, tema, grids, botões, campos, badges, estados vazios e diálogos. | Tokens aprovados. | Navegação/tema equivalentes nos dois temas e nos quatro tamanhos; teclado e foco funcionam. |
-| 3 — operação | Visão geral e painéis/dispositivos; atualização consistente e formulários de manutenção. | Leituras/cadastros persistidos, origem e contrato de frescor. | Sensor parado, falha crítica, zero, instalação vazia e recarga testados; manutenção persiste e respeita escopo. |
+| 3 — operação | Painel energético e painéis/dispositivos; atualização consistente e formulários de manutenção. | Leituras/cadastros persistidos, origem e contrato de frescor. | Sensor parado, falha crítica, zero, instalação vazia e recarga testados; manutenção persiste e respeita escopo. |
 | 4 — análise | Clima, busca de cidade, relatórios, tabelas, exportações e calculadora. | Agregações, intervalos, metadados e hipóteses de projeção definidos. | Mudança de cidade não afeta outros usuários; relatórios reproduzíveis; gráficos/exports não usam mocks como real. |
 | 5 — suporte e acabamento | Eva, preferências de alertas, estados de erro, responsividade final e revisão visual. | Shell e fluxos de página estáveis. | Chat reinicia sem mensagens residuais; não cobre ações; sem armadilhas de foco ou erros de console. |
 | 6 — verificação e portfólio | Ensaios completos, documentação de decisões, capturas da interface e roteiro de demonstração. | Todos os fluxos anteriores completos. | Evidências de testes, acesso por teclado, ambos os temas e dados reais/demo separados; limitações registradas. |

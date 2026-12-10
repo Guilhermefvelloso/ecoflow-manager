@@ -1,4 +1,4 @@
-/* Presentation of /api/estimativas for Visão Geral only. */
+/* Presentation of /api/estimativas for Painel energético only. */
 (() => {
   "use strict";
   const element = id => document.getElementById(id);
@@ -169,31 +169,42 @@
     toolbar.prepend(connection);
     const updateChart = hourlyChart();
     const refreshButton = element("forecast-refresh");
-    let previous, loading = false;
+    let previous, loading = false, followUp = false, nextRead = 0, geometryRevision;
     async function refresh(force = false) {
-      if (loading) return;
+      if (loading) { followUp ||= force; return; }
       loading = true; refreshButton.disabled = true;
       try {
         const data = await window.EcoFlowSolar.load(force);
+        if (data.settingsRevision < snapshotDashboard?.weather_revision?.[0]) return;
         const model = data.assumptions, day = data.days[0], slots = daySlots(data);
+        document.querySelector(".overlook").dataset.weatherLoading = String(data.meteorologia?.status === "awaiting_compatible" && !data.generatedAt);
         const peak = slots.reduce((best,s,i) => s.value !== null && (best < 0 || s.value > slots[best].value) ? i : best,-1);
         element("forecast-total").textContent = number(day.energyKWh);
-        const schedule = window.EcoFlowSolar.scheduleText(data.meteorologia, data.timezone);
+        const schedule = window.EcoFlowSolar.scheduleText(data.meteorologia, data.timezone, undefined, !data.generatedAt);
         element("forecast-notice").textContent = [
           ...schedule.slice(data.generatedAt ? 1 : 0),
-          !Number.isFinite(day.energyKWh) ? "Cobertura insuficiente para o total de hoje." : "",
+          data.generatedAt && !Number.isFinite(day.energyKWh) ? "Cobertura insuficiente para o total de hoje." : "",
         ].filter(Boolean).join(" · ");
         const best = slots[peak];
         element("best-slot").textContent = best?.value > 0 ? best.from+"–"+best.to : "—";
         element("best-note").textContent = best?.value > 0 ? number(best.value)+" kWh no melhor intervalo disponível" : "Sem pico de geração estimado";
         element("previous-energy").textContent = number(data.monthlyKWh)+" kWh";
-        element("previous-note").textContent = "Estimativa histórica · "+data.previousMonth.split("-").reverse().join("/");
+        const historicalDescription = element("previous-note");
+        historicalDescription.textContent = (data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth.split("-").reverse().join("/");
+        if (data.historyUsesPreviousSettings) {
+          const details = document.createElement("a");
+          details.href = "#model-details";
+          details.textContent = "Ver localização e premissas";
+          details.addEventListener("click", () => { element("model-details").querySelector("details").open = true; });
+          historicalDescription.append(document.createElement("br"), details);
+        }
         element("model-ratio").textContent = number(Number.isFinite(model.ratio) ? model.ratio*100 : null,1)+"%";
         element("model-ratio-bar").style.width = Number.isFinite(model.ratio) ? Math.min(100,Math.max(0,model.ratio*100))+"%" : "0";
         element("forecast-now").textContent = number(data.stale ? null : data.current?.powerW,0)+" W";
         element("forecast-savings").textContent = "R$ "+number(day.savings);
         const issued = data.generatedAt ? new Date(data.generatedAt).toLocaleString("pt-BR",{timeZone:data.timezone}) : "indisponível";
-        element("forecast-issued").textContent = data.generatedAt ? schedule[0] || "Previsão atualizada em " + issued : "Previsão indisponível";
+        element("forecast-issued").textContent = data.generatedAt ? schedule[0] || "Previsão atualizada em " + issued
+          : data.meteorologia?.status === "awaiting_compatible" ? "Consultando irradiância…" : "Previsão indisponível";
         if (data.generatedAt) element("forecast-issued").dateTime = data.generatedAt;
         else element("forecast-issued").removeAttribute("datetime");
         element("compare-forecast").textContent = number(day.energyKWh) + " kWh";
@@ -202,13 +213,20 @@
         if (snapshotDashboard) atualizarComparacao(snapshotDashboard);
         const orientation = model.tilt == null ? "plano horizontal" : "inclinação "+model.tilt+"°, azimute "+model.azimuth+"°";
         element("model-description").textContent = "Base de "+issued+" · "+data.timezone+". Potência nominal "+number(model.installedPowerW/1000)+" kWp, "+orientation+", desempenho "+element("model-ratio").textContent+" e tarifa de R$ "+number(data.tariffPerKwh)+"/kWh. Totais exigem cobertura integral.";
+        const history = element("history-assumptions");
+        history.hidden = !data.historyAssumptions?.length;
+        if (!history.hidden) history.textContent = "Premissas do histórico: " + window.EcoFlowSolar.historyText(data.historyAssumptions);
         const table = element("forecast-intervals");
         table.replaceChildren(...slots.map(slot => {
           const row = document.createElement("tr");
           for (const label of [slot.from+"–"+slot.to, number(slot.value,3), number(slot.power,3)]) row.insertCell().textContent = label;
           return row;
         }));
-        updateChart(slots,peak); renderWeek(data.days.slice(1)); previous = data;
+        updateChart(slots,peak);
+        if (data.meteorologia?.status === "awaiting_compatible" && !data.generatedAt) {
+          element("curve-empty").textContent = "Carregando a curva solar para a instalação atual…";
+        }
+        renderWeek(data.days.slice(1)); previous = data;
       } catch {
         const message = previous ? "Falha ao atualizar · exibindo a última previsão recebida." : "Previsão indisponível. Tente atualizar a estimativa.";
         element("forecast-notice").textContent = message;
@@ -217,11 +235,33 @@
           element("week-chart").textContent = "Sem previsão disponível para os próximos dias.";
           element("model-description").textContent = message;
         }
-      } finally { loading = false; refreshButton.disabled = false; }
+      } finally {
+        loading = false; refreshButton.disabled = false;
+        nextRead = Date.now() + (previous?.meteorologia?.awaitingCompatible ? 5000 : 60000);
+        if (followUp) { followUp = false; void refresh(true); }
+      }
     }
     refreshButton.addEventListener("click", () => refresh(true));
     document.querySelector(".estimate-tag").addEventListener("click",()=>{element("model-details").querySelector("details").open=true;});
     refresh();
-    setInterval(()=>{if (!document.hidden) refresh();},60000);
+    window.addEventListener("ecoflow-weather", () => {
+      const geometry = snapshotDashboard?.weather_revision?.[2];
+      if (geometryRevision !== undefined && geometry !== geometryRevision) {
+        for (const id of ["forecast-total", "forecast-now", "best-slot"]) element(id).textContent = "—";
+        element("best-note").textContent = "";
+        element("forecast-savings").textContent = "R$ —";
+        element("forecast-issued").textContent = "Consultando irradiância…";
+        element("forecast-issued").removeAttribute("datetime");
+        element("forecast-notice").textContent = "";
+        element("compare-forecast").dataset.available = "false";
+        atualizarComparacao(snapshotDashboard);
+        updateChart([], -1);
+        element("curve-empty").textContent = "Carregando a curva solar para a instalação atual…";
+        if (previous) renderWeek(previous.days.slice(1).map(day => ({ ...day, energyKWh: null })));
+      }
+      geometryRevision = geometry;
+      void refresh(true);
+    });
+    setInterval(()=>{if (!document.hidden && Date.now() >= nextRead) refresh();},5000);
   });
 })();

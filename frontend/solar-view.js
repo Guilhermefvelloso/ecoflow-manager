@@ -5,7 +5,8 @@
     const due = Date.parse(cached?.meteorologia?.nextScheduledAt);
     const retry = Date.parse(cached?.meteorologia?.retryAt);
     const now = Date.now();
-    if (!pending && (force || !cached || now - refreshed >= 60000 ||
+    const cadence = cached?.meteorologia?.awaitingCompatible && (!retry || retry <= now) ? 5000 : 60000;
+    if (!pending && (force || !cached || now - refreshed >= cadence ||
         [due, retry].some(time => time > refreshed && time <= now))) {
       pending=window.EcoFlowAPI.requestJSON("/api/estimativas").then(result=>{
         if(result.source!=="estimated" || !Array.isArray(result.days)) throw Error("Resposta solar inválida");
@@ -14,7 +15,7 @@
     }
     return pending || cached;
   }
-  function scheduleText(status, timezone, updated = "Previsão atualizada") {
+  function scheduleText(status, timezone, updated = "Previsão atualizada", compact = false) {
     if (!status) return [];
     const time = value => new Intl.DateTimeFormat("pt-BR", {
       timeZone: timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
@@ -24,15 +25,21 @@
       failed: "Falha na atualização",
       delayed: "Atualização atrasada",
       unavailable: "Dados ainda indisponíveis",
+      awaiting_compatible: "Atualizando a base meteorológica da instalação",
     };
     return [
       status.fetchedAt ? updated + " em " + time(status.fetchedAt) : "",
-      status.nextScheduledAt ? "Próxima atualização programada: " + time(status.nextScheduledAt) : "",
+      status.nextScheduledAt && !(compact && status.retryAt) ? "Próxima atualização programada: " + time(status.nextScheduledAt) : "",
       labels[status.status],
+      status.awaitingCompatible && status.status !== "awaiting_compatible" && !compact ? "Aguardando dados da localização ou orientação atual" : "",
       status.retryAt ? "Nova tentativa a partir de " + time(status.retryAt) : "",
     ].filter(Boolean);
   }
-  window.EcoFlowSolar={load, scheduleText};
+  const historyText = assumptions => assumptions.map(a => {
+    const angle = a.tilt == null ? "plano horizontal" : `inclinação ${fmt(a.tilt)}°, azimute ${fmt(a.azimuth)}°`;
+    return `${fmt(a.installedPowerW / 1000)} kWp · ${fmt(a.ratio * 100)}% · ${angle} · ${fmt(a.latitude, 4)}°, ${fmt(a.longitude, 4)}°`;
+  }).join(" / ");
+  window.EcoFlowSolar={load, scheduleText, historyText};
   const fmt=(v,n=2)=>Number.isFinite(v)?v.toLocaleString("pt-BR",{maximumFractionDigits:n}):"—";
   function exportForecast(data, format) {
     const header = ["Data", "Origem", "Energia (kWh)", "Economia projetada (BRL)", "Fuso", "Provedor", "Consulta UTC", "Base antiga", "Natureza", "kWp nominal", "Desempenho", "Irradiância utilizada"];
@@ -198,7 +205,8 @@
         panel.querySelector(".solar-total strong").textContent = fmt(data.days[0]?.energyKWh);
         drawProfile(data);
         row(metrics,"Economia projetada hoje","R$ "+fmt(data.days[0]?.savings));
-        row(metrics,"Estimativa histórica · "+data.previousMonth,fmt(data.monthlyKWh)+" kWh");
+        row(metrics,(data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth,fmt(data.monthlyKWh)+" kWh");
+        if (data.historyAssumptions?.length) row(metrics, "Premissas do histórico", historyText(data.historyAssumptions));
         daysList.replaceChildren();
         const forecastDays = data.days.slice(1);
         if (!forecastDays.length) daysList.textContent = "Nenhum dia de previsão disponível.";
@@ -214,6 +222,11 @@
       finally {action.disabled=false;}
     }
     action.onclick=()=>refresh(true);refresh();
-    setInterval(()=>{if(!document.hidden)refresh();},300000);
+    let nextRead = Date.now() + 60000;
+    setInterval(()=>{
+      if (document.hidden || (!displayed?.meteorologia?.awaitingCompatible && Date.now() < nextRead)) return;
+      nextRead = Date.now() + 60000;
+      refresh();
+    },5000);
   });
 })();

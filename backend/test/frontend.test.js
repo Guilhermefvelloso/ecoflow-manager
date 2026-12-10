@@ -182,7 +182,7 @@ test("manutenções rejeitam dados malformados e descrição acima do limite", (
 
 test("simulação solicita sua senha e envia apenas o header próprio", async () => {
   const env = environment({ fetcher:() => response({ status:"ok" }) });
-  const pending = env.context.simular("nublado");
+  const pending = env.context.simular("nublado", "12:00");
   const input = env.document.getElementById("simulation-password");
   assert.equal(input.type, "password");
   assert.equal(env.document.getElementById("sim-auth-dialog").querySelector("label").textContent, "Senha da simulação");
@@ -192,7 +192,7 @@ test("simulação solicita sua senha e envia apenas o header próprio", async ()
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].options.headers["X-Simulation-Password"], "fixture lake blue orchard");
   assert.equal(env.calls[0].options.headers["X-Admin-Key"], undefined);
-  assert.deepEqual(JSON.parse(env.calls[0].options.body), { cenario:"nublado" });
+  assert.deepEqual(JSON.parse(env.calls[0].options.body), { cenario:"nublado", hora:"12:00" });
   assert.equal(env.calls[0].url.includes("fixture"), false);
   assert.equal(env.values.size, 0);
   assert.equal(input.value, "");
@@ -202,7 +202,7 @@ test("simulação solicita sua senha e envia apenas o header próprio", async ()
 test("cancelar diálogo ou Escape não dispara simulação", async () => {
   for (const cancelWithEscape of [false, true]) {
     const env = environment();
-    const pending = env.context.simular("reset");
+    const pending = env.context.simular("ceu_limpo", "12:00");
     const dialog = env.document.getElementById("sim-auth-dialog");
     const input = env.document.getElementById("simulation-password");
     input.value = "discard-me";
@@ -217,7 +217,7 @@ test("cancelar diálogo ou Escape não dispara simulação", async () => {
 
 test("simulação trata 401 sem armazenar chave ou acusar sucesso", async () => {
   const env = environment({ fetcher:() => response({ erro:"Unauthorized" }, 401) });
-  const pending = env.context.simular("falha_painel");
+  const pending = env.context.simular("falha_painel", "12:00");
   env.document.getElementById("simulation-password").value = "wrong-secret";
   await env.document.getElementById("sim-auth-dialog").querySelector("form").dispatch("submit");
   await pending;
@@ -261,8 +261,8 @@ test("consulta cidade explicitamente e preserva seleção sem novas chamadas aut
 });
 
 test("Enter seleciona sugestão uma única vez com as coordenadas corretas", async () => {
-  const env = environment({ fetcher:url => url.includes("geocoding-api")
-    ? response({ results:[{ name:"Santa Maria", admin1:"Rio Grande do Sul", country:"Brasil", country_code:"BR", latitude:-29.68, longitude:-53.8 }] })
+  const env = environment({ fetcher:url => url.includes("sugestoes=1")
+    ? response({ data:[{ cidade:"Santa Maria, Rio Grande do Sul", country:"Brasil", lat:-29.68, lon:-53.8 }] })
     : response(url.includes("/api/buscar-cidade/") ? weather("Santa Maria, Rio Grande do Sul", -29.68, -53.8) : weather()) });
   env.context.initPrevisao();
   await flush();
@@ -274,7 +274,7 @@ test("Enter seleciona sugestão uma única vez com as coordenadas corretas", asy
   assert.equal(env.document.querySelector(".sugestao-item").tagName, "BUTTON");
   await input.dispatch("keydown", { key:"Enter" });
   await flush();
-  const searches = env.calls.filter(call => call.url.includes("/api/buscar-cidade/"));
+  const searches = env.calls.filter(call => call.url.includes("/api/buscar-cidade/") && !call.url.includes("sugestoes=1"));
   assert.equal(searches.length, 1);
   assert.match(searches[0].url, /Santa%20Maria%2C%20Rio%20Grande%20do%20Sul\?lat=-29.68&lon=-53.8$/);
   assert.equal(env.document.getElementById("clima-cidade-nome").textContent, "Santa Maria, Rio Grande do Sul");
@@ -297,8 +297,8 @@ test("resposta atrasada da instalação não sobrescreve a cidade escolhida", as
 });
 
 test("digitar outro termo remove sugestões antigas antes do debounce", async () => {
-  const env = environment({ fetcher:url => url.includes("geocoding-api")
-    ? response({ results:[{ name:"Santa Maria", admin1:"RS", latitude:-29.68, longitude:-53.8 }] })
+  const env = environment({ fetcher:url => url.includes("sugestoes=1")
+    ? response({ data:[{ cidade:"Santa Maria, RS", lat:-29.68, lon:-53.8 }] })
     : response(weather()) });
   env.context.initPrevisao();
   await flush();

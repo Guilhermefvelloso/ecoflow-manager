@@ -4,7 +4,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Testes](https://img.shields.io/badge/Testes-154%20aprovados-2EA44F?style=for-the-badge)
+![Testes](https://img.shields.io/badge/Testes-162%20aprovados-2EA44F?style=for-the-badge)
 
 **Da luz aos dados — inteligência aplicada à energia solar.**
 
@@ -32,13 +32,13 @@ A plataforma transforma dados ambientais e parâmetros da instalação em inform
 
 | Módulo | Funcionalidades |
 |---|---|
-| Visão Geral | Potencial solar, estimativas, indicadores e monitoramento |
+| Painel energético | Potencial solar, estimativas, indicadores e monitoramento |
 | Geração | Histórico por origem, potência e energia com cobertura informada |
 | Painéis e Dispositivos | Equipamentos, alertas e registro autenticado de manutenções |
 | Clima e Previsão | Condições atuais, busca de cidades e previsão de sete dias |
 | Economia | Projeções financeiras e calculadora de retorno do investimento |
 | Relatórios | Consulta de registros e exportações CSV e PDF |
-| Configurações | Tema, menu e preferências da interface |
+| Minha instalação | Equipamentos, orientação, localização e informações financeiras |
 
 A plataforma também oferece uma apresentação interativa com painel solar 3D, cenários de simulação autenticados, modos claro e escuro e a assistente virtual de suporte Eva.
 
@@ -51,7 +51,7 @@ flowchart LR
     A[Open-Meteo] --> C[Backend: Node.js + Express]
     B[ESP32: integração física futura] -.-> C
     C <--> D[(PostgreSQL / Neon)]
-    C <-->|API REST e Socket.IO| E[Frontend / Vercel]
+    C <-->|API REST e Socket.IO| E[Painel energético / Vercel]
 ```
 
 O backend hospedado no Render centraliza a validação, o agendamento meteorológico, os cálculos de energia, as autorizações e a persistência. A API e os eventos Socket.IO disponibilizam os dados ao frontend.
@@ -75,7 +75,7 @@ As estimativas são projeções do modelo, não medições físicas. Intervalos 
 | Histórico estimado | Diariamente, com recuperação controlada de lacunas |
 | Telemetria | Em tempo real, quando disponível |
 
-Os horários seguem o fuso da instalação. A navegação e os botões de atualização da instalação consultam o PostgreSQL, em vez de disparar consultas externas desnecessárias. Buscas explícitas de outras cidades são independentes.
+Os horários seguem o fuso da instalação. A navegação e os botões de atualização da instalação consultam o PostgreSQL. Uma mudança administrativa de localização ou geometria reaproveita o cache regional e, quando necessário, antecipa a atualização dos dados afetados. Buscas explícitas de outras cidades são independentes.
 
 O sistema persiste os agendamentos, deduplica chamadas, respeita o `Retry-After` do fornecedor e identifica dados antigos quando uma atualização falha. Nos planos gratuitos, a suspensão da infraestrutura pode atrasar a execução; após a retomada, apenas as janelas pendentes mais recentes são processadas.
 
@@ -90,6 +90,10 @@ Fonte meteorológica: [Open-Meteo](https://open-meteo.com/), com uso não comerc
 | Falha no painel | Redução significativa da potência do cenário agregado |
 
 A simulação exige uma senha exclusiva. Os registros artificiais são identificados como `simulated`, permanecem separados das estimativas e das medições reais e não substituem a ausência de hardware.
+
+Escolha o cenário e um horário antes de iniciar. A janela oferece atalhos às 09h, 12h e 15h. À noite, a geração simulada pode ser zero. O dashboard mostra o cenário e a hora enquanto a simulação está ativa.
+
+Em **Minha instalação**, visualize e personalize equipamento, localização e premissas financeiras. A potência total é calculada quando a quantidade e a potência por placa são conhecidas. Editar exige a chave administrativa. As novas premissas afetam as projeções e a simulação, e as estimativas históricas preservam os valores gravados.
 
 ## Tecnologias
 
@@ -111,10 +115,10 @@ A simulação exige uma senha exclusiva. Os registros artificiais são identific
 
 - Credenciais independentes para dispositivos, manutenção e simulação, mantidas fora do código.
 - Validação de entradas no backend e limitação de tentativas de autenticação da simulação.
-- Cache persistente, deduplicação, agendamento centralizado e recuperação de dados.
+- Cache regional persistente, deduplicação, agendamento centralizado e recuperação de dados após reinício.
 - Logs de diagnóstico sem exposição de valores sensíveis.
 - Migrations versionadas e permissões específicas no PostgreSQL.
-- **154 testes automatizados aprovados** na validação da versão publicada em 7 de dezembro de 2026, incluindo integração com PostgreSQL 17 isolado.
+- **162 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
 - Validação com Playwright das sete telas de gestão e da apresentação em desktop e celular.
 
 A disponibilidade da fonte meteorológica depende de seus limites e da infraestrutura utilizada; o sistema preserva os últimos dados válidos e sinaliza atrasos.

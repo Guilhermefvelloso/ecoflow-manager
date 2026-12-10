@@ -69,6 +69,26 @@ test("preserva índice UV zero e usa o fuso retornado para a cidade consultada",
   assert.equal(result.clima.hora_local, source.current.time);
 });
 
+test("sugestões usam o cache do geocoding e preservam apenas fusos válidos", async () => {
+  const requests = [];
+  const client = createWeatherClient({ requestJson: async url => {
+    requests.push(new URL(url));
+    return { results: [
+      { name: "Niterói", admin1: "Rio de Janeiro", latitude: -22.88, longitude: -43.1, timezone: "America/Sao_Paulo" },
+      { name: "Outra cidade", latitude: -21, longitude: -42, timezone: "America/Invalida" },
+    ] };
+  } });
+  const expected = [
+    { cidade: "Niterói, Rio de Janeiro", lat: -22.88, lon: -43.1, timezone: "America/Sao_Paulo" },
+    { cidade: "Outra cidade", lat: -21, lon: -42, timezone: null },
+  ];
+  assert.deepEqual(await Promise.all([client.findCities("Niterói"), client.findCities("Niterói")]), [expected, expected]);
+  assert.deepEqual(await client.findCities("Niterói"), expected);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].hostname, "geocoding-api.open-meteo.com");
+  assert.equal(requests[0].searchParams.get("count"), "5");
+});
+
 test("respeita a pausa do provedor entre consultas meteorológicas de cidades distintas", async () => {
   let requests = 0;
   const client = createWeatherClient({ requestJson:async () => {
@@ -175,6 +195,7 @@ test("Retry-After em data HTTP sobrevive a outro cliente com o mesmo repositóri
   assert.equal(fake.isDestroyed(), true);
   assert.deepEqual(events.map(({ operation, category, status, retryAfter }) => ({ operation, category, status, retryAfter })),
     [{ operation: "weather", category: "rate_limit", status: 429, retryAfter: 90 }]);
+  assert.equal(events[0].receivedRetryAfterSeconds, 90);
   let calls = 0;
   const restarted = createWeatherClient({ repository, requestJson: async () => { calls++; return forecast(); } });
   await assert.rejects(restarted.getWeather(location), { category: "backoff", retryAfter: 90 });
@@ -182,6 +203,8 @@ test("Retry-After em data HTTP sobrevive a outro cliente com o mesmo repositóri
   t.mock.timers.setTime(at + 91000);
   assert.equal((await restarted.getWeather(location)).previsao.length, 7);
   assert.equal(calls, 1);
+  assert.deepEqual((await repository.weatherRequestSummary(new Date(at).toISOString())).map(row => [row.category, row.estimatedUnits]),
+    [["http_429", 0], ["provider_backoff", 0], ["http_success", 1.1]]);
 });
 
 test("falha transitória tem uma retentativa deduplicada e logs sem URL nem corpo", async () => {
@@ -199,7 +222,10 @@ test("falha transitória tem uma retentativa deduplicada e logs sem URL nem corp
   assert.equal(result.length, 2);
   assert.equal(calls, 2);
   assert.ok(delays[0] >= 250 && delays[0] < 500);
-  assert.deepEqual(events.map(({ category, attempt }) => [category, attempt]), [["network", 1], ["success", 2]]);
+  assert.deepEqual(events.map(({ category, attempt }) => [category, attempt]),
+    [["request_deduplicated", 0], ["network", 1], ["success", 2]]);
+  assert.equal(events.at(-1).estimatedUnits, 1.1);
+  assert.equal(events.at(-1).reason, "retry");
   assert.doesNotMatch(JSON.stringify(events), /segredo|latitude|Paracambi|https:\/\//);
 });
 
