@@ -3,6 +3,7 @@ const { setTimeout: sleep } = require("node:timers/promises");
 
 const REQUEST_TIMEOUT_MS = 8000;
 const DAY = 86400000;
+const PUBLIC_DAILY_LIMIT = 48;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const DAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
@@ -180,11 +181,13 @@ function validateWeather(data) {
 }
 
 function createWeatherClient({ requestJson: fetchJson = requestJson, logger, repository,
-  pause = sleep, retries = 1 } = {}) {
+  pause = sleep, retries = 1, publicDailyLimit = PUBLIC_DAILY_LIMIT } = {}) {
   const hosts = new Map();
   const cache = new Map();
   const inFlight = new Map();
   let cleanupDay = -1;
+  let officialRuns = 0;
+  const isPublic = reason => reason === "public_visit" || reason === "public_search";
   async function diagnostic(operation, reason, category, query, detail = {}) {
     const now = Date.now();
     const at = new Date(now).toISOString();
@@ -223,7 +226,8 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
 
   async function execute(state, url, operation, validate, queuedAt, reason, query) {
     const { host } = query;
-    if (Date.now() - queuedAt > 12000) {
+    const publicRequest = isPublic(reason);
+    if (Date.now() - queuedAt > (publicRequest ? 30000 : 12000)) {
       await diagnostic(operation, reason, "queue_timeout", query, { retryAfter: 5 });
       throw new WeatherServiceError(502, "queue_timeout", undefined, 5);
     }
@@ -236,13 +240,28 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
         throw new WeatherServiceError(502, "backoff_read_failed", undefined, 30);
       }
     }
-    const remaining = Math.ceil((state.retryAt - Date.now()) / 1000);
+    let deadline = state.retryAt;
+    if (publicRequest && repository) {
+      const other = host === "api.open-meteo.com" ? "geocoding-api.open-meteo.com" : "api.open-meteo.com";
+      const saved = await repository.loadWeatherBackoff(other);
+      deadline = Math.max(deadline, hosts.get(other)?.retryAt || 0, Date.parse(saved?.retryAt) || 0);
+    }
+    const remaining = Math.ceil((deadline - Date.now()) / 1000);
     if (remaining > 0) {
       await diagnostic(operation, reason, "provider_backoff", query, { retryAfter: remaining });
       throw new WeatherServiceError(502, "backoff", undefined, remaining);
     }
 
     for (let attempt = 1; ; attempt++) {
+      if (publicRequest) {
+        const day = Math.floor(Date.now() / DAY) * DAY;
+        const reserved = await repository?.reservePublicWeatherRequest?.(new Date(day).toISOString(), publicDailyLimit);
+        if (!reserved) {
+          const seconds = Math.ceil((day + DAY - Date.now()) / 1000);
+          await diagnostic(operation, reason, "public_budget", query, { retryAfter: seconds });
+          throw new WeatherServiceError(502, "public_budget", undefined, seconds);
+        }
+      }
       const start = performance.now();
       let responseReceived = false;
       let upstreamStatus;
@@ -270,9 +289,29 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
         }
         await diagnostic(operation, reason, error.category, query, detail);
         const transient = ["network", "timeout"].includes(error.category) || error.upstreamStatus >= 500;
-        if (!transient || attempt > retries) throw error;
+        if (!transient || publicRequest || attempt > retries) throw error;
         await pause(250 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250));
       }
+    }
+  }
+
+  function drain(state) {
+    if (state.active) return;
+    const next = state.official.shift() ?? (!officialRuns ? state.public.shift() : null);
+    if (!next) return;
+    state.active = next;
+    void next.run().then(next.resolve, next.reject).finally(() => {
+      state.active = null;
+      drain(state);
+    });
+  }
+
+  async function withOfficialPriority(work) {
+    officialRuns++;
+    try { return await work(); }
+    finally {
+      officialRuns--;
+      for (const state of hosts.values()) drain(state);
     }
   }
 
@@ -281,33 +320,39 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     const query = describe(url);
     const current = cache.get(url);
     if (current && current.expires > Date.now()) return diagnostic(operation, reason, "memory_cache", query).then(() => current.data);
-    if (inFlight.has(url)) {
-      const pending = inFlight.get(url);
-      return Promise.all([pending, diagnostic(operation, reason, "request_deduplicated", query)]).then(([data]) => data);
-    }
     const host = query.host;
-    const state = hosts.get(host) ?? { pending: 0, retryAt: 0 };
+    const state = hosts.get(host) ?? { official: [], public: [], active: null, retryAt: 0 };
     hosts.set(host, state);
-    if (state.pending >= 4) {
+    const publicRequest = isPublic(reason);
+    const existing = inFlight.get(url);
+    if (existing) {
+      const position = state.public.indexOf(existing);
+      if (!publicRequest && position >= 0) {
+        state.public.splice(position, 1);
+        existing.reason = reason;
+        state.official.push(existing);
+        drain(state);
+      }
+      return Promise.all([existing.task, diagnostic(operation, reason, "request_deduplicated", query)]).then(([data]) => data);
+    }
+    const queue = publicRequest ? state.public : state.official;
+    if (queue.length >= 3) {
       return diagnostic(operation, reason, "queue_full", query, { retryAfter: 5 })
         .then(() => { throw new WeatherServiceError(502, "queue_full", undefined, 5); });
     }
     const queuedAt = Date.now();
-    const run = () => execute(state, url, operation, validate, queuedAt, reason, query);
-    const task = (state.pending ? state.tail.then(run) : run()).then(data => {
+    const entry = { reason, run: () => execute(state, url, operation, validate, queuedAt, entry.reason, query) };
+    entry.task = new Promise((resolve, reject) => Object.assign(entry, { resolve, reject })).then(data => {
       if (ttl) {
         if (!cache.has(url) && cache.size >= 64) cache.delete(cache.keys().next().value);
         cache.set(url, { expires: Date.now() + ttl, data });
       }
       return data;
-    }).finally(() => {
-      state.pending--;
-      inFlight.delete(url);
-    });
-    state.pending++;
-    state.tail = task.catch(() => {});
-    inFlight.set(url, task);
-    return task;
+    }).finally(() => inFlight.delete(url));
+    inFlight.set(url, entry);
+    queue.push(entry);
+    drain(state);
+    return entry.task;
   }
 
   function climateFrom(data, cidade) {
@@ -373,20 +418,20 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     return forecastFrom(await cachedFetch(url, 0, "seven_day_forecast", validateForecast, reason));
   }
 
-  async function getWeather(local) {
+  async function getWeather(local, { reason } = {}) {
     const url = weatherUrl(local, { current: CURRENT_FIELDS + ",uv_index", daily: DAILY_FIELDS, forecast_days: "8" });
-    const data = await cachedFetch(url, 15 * 60000, "weather", validateWeather);
+    const data = await cachedFetch(url, 15 * 60000, "weather", validateWeather, reason);
     return { clima: climateFrom(data, local.cidade), previsao: forecastFrom(data),
       ...(local.timezone === "auto" && data.timezone ? { timezone: data.timezone } : {}) };
   }
 
-  async function findCities(nome, limit = 5) {
+  async function findCities(nome, limit = 5, { reason } = {}) {
     if (!isText(nome)) throw new WeatherServiceError(404);
     const url = new URL("https://geocoding-api.open-meteo.com/v1/search");
     url.search = new URLSearchParams({ name: nome.trim(), count: String(limit), language: "pt", format: "json" }).toString();
     const data = await cachedFetch(url.toString(), 3600000, "geocoding", payload => {
       if (!isObject(payload) || payload.error) throw new WeatherServiceError(502);
-    });
+    }, reason);
     if (!isObject(data) || data.error) throw new WeatherServiceError(502);
     if (data.results === undefined || (Array.isArray(data.results) && data.results.length === 0)) {
       throw new WeatherServiceError(404);
@@ -409,8 +454,8 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     });
   }
 
-  async function findCity(nome) {
-    const [{ cidade, lat, lon }] = await findCities(nome, 1);
+  async function findCity(nome, options) {
+    const [{ cidade, lat, lon }] = await findCities(nome, 1, options);
     return { cidade, lat, lon };
   }
 
@@ -448,7 +493,7 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
     });
   }
   const operations = { climate: "current_conditions", forecast: "seven_day_forecast", solar: "irradiance", history: "irradiance_history" };
-  return { getWeather, getCurrent, getForecast, findCity, findCities, getSolar, getSolarHistory,
+  return { getWeather, getCurrent, getForecast, findCity, findCities, getSolar, getSolarHistory, withOfficialPriority,
     recordDecision: (job, category, reason) => diagnostic(operations[job], reason, category) };
 }
 

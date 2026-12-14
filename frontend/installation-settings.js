@@ -7,6 +7,8 @@
   const dialog = byId("auth"), authForm = byId("auth-form");
   const confirmSave = authForm.querySelector('[type="submit"]');
   const cancel = byId("auth-cancel"), keyField = byId("admin-key");
+  const adminOpen = byId("admin-open"), adminSave = byId("admin-save"), adminClose = byId("admin-close");
+  const restore = byId("restore"), visit = window.EcoFlowVisit;
   const search = byId("city-search"), results = byId("city-results"), locationText = byId("location").querySelector("span");
   const bearings = [...form.querySelectorAll("[data-azimuth]")];
   const panels = byId("panels"), bearing = byId("bearing");
@@ -24,7 +26,8 @@
   });
   const money = (value, digits = 2) => "R$ " + br(value, digits, 2);
   const power = value => Number.isFinite(value) ? br(value, 4) + " Wp · " + br(value / 1000, 4, 2) + " kWp" : "—";
-  let saved, baseline, dirty = false, busy = false, conflict = false;
+  let official, saved, baseline, dirty = false, busy = false, conflict = false;
+  let adminSession, adminTimer;
   let saveNotice = false, searchTimer, lookup, searchBackoff = 0, cityTimezoneMissing = false;
   const cityCache = new Map();
   const number = field => field.value === "" ? null : field.valueAsNumber;
@@ -100,7 +103,8 @@
     for (const button of bearings) button.setAttribute("aria-pressed", String(button === cardinal));
     const approx = tilt === null && azimuth === null ? " · Irradiância horizontal" : "";
     write("preview-note", !saved ? "Aguardando dados cadastrados."
-      : dirty ? "Prévia · alterações ainda não aplicadas ao Painel energético." : "Configuração cadastrada" + approx);
+      : dirty ? "Prévia · alterações ainda não aplicadas ao Painel energético."
+        : (visit.current() ? "Configuração temporária aplicada" : "Configuração oficial") + approx);
     byId("preview-note").classList.toggle("is-pending", dirty);
 
     const shown = Math.min(count ?? 0, 24);
@@ -117,8 +121,17 @@
     bearing.style.setProperty("--bearing", `${(azimuth ?? 0) + 180}deg`);
     if (panels.childElementCount !== shown) panels.replaceChildren(...Array.from({ length: shown }, () => document.createElement("span")));
 
-    save.disabled = !saved || busy || conflict || !dirty;
+    save.disabled = !saved || busy || !dirty;
     discard.disabled = !saved || busy || !dirty;
+    restore.disabled = !official || busy || (!visit.current() && !visit.simulation() && !dirty);
+    const authorized = Boolean(adminSession && adminSession.expires > Date.now());
+    adminOpen.hidden = authorized;
+    adminOpen.disabled = !official || busy;
+    byId("admin-actions").hidden = byId("admin-warning").hidden = !authorized;
+    adminClose.disabled = busy;
+    adminSave.disabled = !authorized || busy || conflict || !official || Object.keys(draft).every(key => draft[key] === official[key]);
+    write("access-status", authorized ? "Acesso administrativo autorizado" : visit.current() ? "Configuração temporária ativa" : "Visitante");
+    write("saved-label", visit.current() ? "Configuração temporária" : "Configuração oficial");
   }
 
   function clearSearch() {
@@ -166,7 +179,8 @@
     lock(true);
     try {
       const result = await window.EcoFlowAPI.requestJSON("/api/instalacoes");
-      fill(result.data[0]);
+      official = result.data[0];
+      fill(visit.current() ?? official);
       write("feedback", "");
     } catch {
       reload.hidden = false;
@@ -187,7 +201,7 @@
         fields.longitude.value = city.lon;
         cityTimezoneMissing = !city.timezone;
         if (city.timezone) fields.timezone.value = city.timezone;
-        write("city-status", "Cidade selecionada. Confira os dados antes de salvar.");
+        write("city-status", "Cidade selecionada. Confira os dados antes de aplicar.");
         search.focus();
         render();
       });
@@ -320,20 +334,64 @@
     if (error.status === 401 || error.status === 403) return "Chave administrativa incorreta. Nenhuma alteração foi salva.";
     if (error.status === 409) return "Outra alteração foi salva. Feche esta janela e recarregue a configuração antes de tentar novamente.";
     if (error.status === 400 || error.status === 422) return "Os parâmetros foram rejeitados. Feche esta janela e revise os valores informados.";
+    if (error.status === 429) return "Muitas tentativas. Aguarde " + (error.retryAfter ?? 60) + " s.";
     if (!error.status) return "Sem confirmação do servidor. Confira a configuração cadastrada antes de tentar novamente.";
     return "O servidor não confirmou a gravação. Confira a configuração cadastrada e tente novamente.";
   }
 
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    if (save.disabled || dialog.open) return;
+  function validateDraft() {
     const invalid = form.querySelector(":invalid:not(form):not(fieldset)");
     if (invalid && advanced.contains(invalid)) advanced.open = true;
-    if (!form.reportValidity()) return;
+    return form.reportValidity();
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (save.disabled || !validateDraft()) return;
+    try {
+      visit.apply(values(), official);
+      fill(visit.current());
+      render();
+      write("feedback", "Configuração temporária aplicada. Consultando as estimativas…");
+      const applied = saved;
+      visit.load().then(result => {
+        if (saved !== applied || dirty) return;
+        const status = result.solar.meteorologia;
+        const notice = window.EcoFlowSolar?.scheduleText(status, result.solar.timezone);
+        write("feedback", ["Configuração temporária aplicada.", ...(notice ?? [])].join(" "));
+      }).catch(() => {
+        if (saved === applied && !dirty) write("feedback", "Configuração temporária aplicada. As estimativas podem ser consultadas no Painel energético.");
+      });
+    } catch { write("feedback", "Não foi possível gravar a configuração temporária nesta sessão do navegador."); }
+  });
+
+  restore.addEventListener("click", () => {
+    try {
+      visit.restore();
+      fill(official);
+      render();
+      write("feedback", "Configuração oficial restaurada nesta sessão.");
+    } catch { write("feedback", "Não foi possível restaurar a configuração nesta sessão."); }
+  });
+
+  function endAdmin(message, revoke = false) {
+    const previous = adminSession;
+    clearTimeout(adminTimer);
+    adminSession = null;
+    render();
+    if (message) write("feedback", message);
+    if (revoke && previous) void window.EcoFlowAPI.requestJSON("/api/admin/instalacao/sessao", {
+      method: "DELETE", headers: { "X-Installation-Session": previous.token }, keepalive: true,
+    }).catch(() => {});
+  }
+
+  adminOpen.addEventListener("click", () => {
     write("auth-error", "");
     keyField.value = "";
     dialog.showModal();
   });
+  adminClose.addEventListener("click", () => endAdmin("Acesso administrativo encerrado.", true));
+  window.addEventListener("pagehide", () => { if (adminSession) endAdmin("", true); });
 
   cancel.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
@@ -344,40 +402,55 @@
   });
   authForm.addEventListener("submit", async event => {
     event.preventDefault();
-    if (busy || conflict || !dialog.open || !keyField.value.trim()) return;
-    const input = { ...values(), settingsRevision: saved.settingsRevision };
-    const headers = { "Content-Type": "application/json", "X-Admin-Key": keyField.value.trim() };
+    if (busy || !dialog.open || !keyField.value.trim()) return;
+    const headers = { "X-Admin-Key": keyField.value.trim() };
     keyField.value = "";
     write("auth-error", "");
     lock(true);
     confirmSave.disabled = cancel.disabled = keyField.disabled = true;
-    confirmSave.textContent = "Salvando…";
-    let previous = null;
+    confirmSave.textContent = "Autorizando…";
     try {
-      const { data } = await window.EcoFlowAPI.requestJSON("/api/instalacoes", {
-        method: "PUT", headers, body: JSON.stringify(input)
-      });
-      const confirmed = data?.[0];
-      if (confirmed?.id !== saved.id || confirmed.settingsRevision !== input.settingsRevision + 1) {
-        throw new Error("Resposta de gravação sem confirmação da instalação.");
-      }
-      previous = saved;
-      fill(confirmed);
-      reload.hidden = true;
+      const { token, expiresInSeconds } = await window.EcoFlowAPI.requestJSON("/api/admin/instalacao/sessao", { method: "POST", headers });
+      adminSession = { token, expires: Date.now() + expiresInSeconds * 1000 };
+      adminTimer = setTimeout(() => endAdmin("Acesso administrativo expirado. Autorize novamente para salvar a instalação oficial."), expiresInSeconds * 1000);
       dialog.close();
+      write("feedback", "Acesso autorizado por cinco minutos nesta página.");
     } catch (error) {
-      conflict = error.status === 409;
-      reload.hidden = !(conflict || !error.status || error.status >= 500);
       write("auth-error", authError(error));
     } finally {
       delete headers["X-Admin-Key"];
-      cancel.disabled = keyField.disabled = false;
-      confirmSave.disabled = conflict;
-      confirmSave.textContent = "Confirmar alterações";
+      cancel.disabled = keyField.disabled = confirmSave.disabled = false;
+      confirmSave.textContent = "Autorizar acesso";
       lock(false);
-      if (previous && !dialog.open) reportSaved(previous, saved);
-      else if (dialog.open && !conflict) keyField.focus();
-      else if (dialog.open) cancel.focus();
+      if (dialog.open) keyField.focus();
+    }
+  });
+
+  adminSave.addEventListener("click", async () => {
+    if (adminSave.disabled || !validateDraft() || !window.confirm(byId("admin-warning").textContent + " Confirma o salvamento?")) return;
+    const input = { ...values(), settingsRevision: official.settingsRevision };
+    const previous = official;
+    const headers = { "Content-Type": "application/json", "X-Installation-Session": adminSession.token };
+    lock(true);
+    try {
+      const { data } = await window.EcoFlowAPI.requestJSON("/api/instalacoes", { method: "PUT", headers, body: JSON.stringify(input) });
+      const confirmed = data?.[0];
+      if (confirmed?.id !== official.id || confirmed.settingsRevision !== input.settingsRevision + 1) {
+        throw new Error("Resposta de gravação sem confirmação da instalação.");
+      }
+      official = confirmed;
+      try { visit.restore(); } catch { /* The official write was already confirmed. */ }
+      fill(confirmed);
+      reload.hidden = true;
+      reportSaved(previous, confirmed);
+    } catch (error) {
+      conflict = error.status === 409;
+      reload.hidden = !(conflict || !error.status || error.status >= 500);
+      if (error.status === 401) endAdmin("Acesso administrativo expirado. Autorize novamente para salvar a instalação oficial.");
+      else write("feedback", authError(error));
+    } finally {
+      delete headers["X-Installation-Session"];
+      lock(false);
     }
   });
   void load();

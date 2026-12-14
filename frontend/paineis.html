@@ -17,7 +17,7 @@
   <div id="app-shell"></div>
   <main id="conteudo" class="workspace">
     <header class="page-heading op-heading">
-      <div><h1>Painéis e dispositivos</h1><p>Telemetria individual e manutenção da instalação.</p></div>
+      <div><h1>Painéis e dispositivos</h1><p id="panels-scope">Telemetria individual e manutenção da instalação.</p></div>
       <a class="op-action" href="#manutencao">Registrar manutenção <span aria-hidden="true">↗</span></a>
     </header>
 
@@ -74,6 +74,12 @@
       <section class="op-card op-span-7" id="manutencao">
         <h2>Manutenção</h2>
         <form class="op-form" onsubmit="event.preventDefault(); adicionarManutencao()">
+          <label class="op-full" for="manut-scope">Destino
+            <select id="manut-scope" autocomplete="off" class="input-field">
+              <option value="visit">Demonstração · somente nesta aba</option>
+              <option value="official">Instalação oficial · exige chave</option>
+            </select>
+          </label>
           <label class="op-full" for="manut-desc">Serviço realizado
             <input class="input-field" id="manut-desc" type="text" maxlength="500" required placeholder="Descreva a manutenção"></label>
           <label for="manut-data">Data do serviço<input class="input-field" id="manut-data" type="date" required></label>
@@ -81,13 +87,14 @@
           <p id="manut-dispositivos-status" class="op-caption op-full"></p>
           <button id="manut-cancel" type="button" class="op-link" hidden>Cancelar edição</button><button id="manut-submit" type="submit" class="op-action op-full">Registrar manutenção</button>
         </form>
-        <h3>Registros de manutenção</h3><div class="manut-list op-list" id="manut-list"></div>
+        <h3 id="manut-title">Registros de manutenção</h3><div class="manut-list op-list" id="manut-list"></div>
         <p id="manut-status" class="op-caption" role="status">Consultando registros…</p>
         <p id="manut-legado-status" class="op-caption"></p><div id="manut-rascunhos" class="manut-list"></div>
       </section>
     </div>
   </main>
   <script src="api-client.js"></script>
+  <script src="visitor.js"></script>
   <script src="app.js"></script>
   <script src="suporte.js"></script>
 </body>

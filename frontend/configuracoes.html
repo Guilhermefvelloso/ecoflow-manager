@@ -18,7 +18,7 @@
   <div id="app-shell"></div>
   <main id="conteudo" class="workspace">
     <div class="installation-settings">
-      <header class="report-heading"><div><h1>Minha instalação</h1><p>Parâmetros públicos usados nas estimativas, na economia e na simulação.</p></div></header>
+      <header class="report-heading"><div><h1>Minha instalação</h1><p>Explore os parâmetros fotovoltaicos e acompanhe as estimativas de energia e economia.</p></div></header>
       <section class="installation-summary" aria-label="Resumo da instalação">
         <p id="installation-saved-label">Configuração cadastrada</p>
         <dl class="installation-indicators">
@@ -125,9 +125,19 @@
             </details>
             <div class="installation-footer">
               <button class="tab" type="button" id="installation-discard" disabled>Descartar alterações</button>
-              <button class="btn-primary installation-save" type="submit" disabled>Salvar configuração</button>
+              <button class="tab" type="button" id="installation-restore" disabled>Restaurar configuração oficial</button>
+              <button class="btn-primary installation-save" type="submit" disabled>Aplicar configuração temporária</button>
             </div>
           </form>
+          <section class="installation-access" aria-label="Acesso administrativo">
+            <p id="installation-access-status" role="status">Visitante</p>
+            <button class="tab" id="installation-admin-open" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="icons.svg#lock"/></svg> Acesso administrativo</button>
+            <p id="installation-admin-warning" hidden>O salvamento oficial afeta a instalação monitorada e define a configuração padrão dos visitantes.</p>
+            <div class="installation-footer" id="installation-admin-actions" hidden>
+              <button class="tab" id="installation-admin-close" type="button">Encerrar acesso administrativo</button>
+              <button class="btn-primary" id="installation-admin-save" type="button" disabled>Salvar instalação oficial</button>
+            </div>
+          </section>
         </section>
         <section class="report-panel installation-model" aria-labelledby="installation-model-title">
           <h2 id="installation-model-title">Arranjo fotovoltaico</h2>
@@ -152,15 +162,17 @@
   </main>
   <dialog id="installation-auth" aria-labelledby="installation-auth-title">
     <form id="installation-auth-form">
-      <h2 id="installation-auth-title">Salvar instalação</h2>
+      <h2 id="installation-auth-title">Acesso administrativo</h2>
       <label for="installation-admin-key">Chave de administrador</label>
       <input id="installation-admin-key" class="input-field" type="password" autocomplete="off" required autofocus>
       <p id="installation-auth-error" role="alert"></p>
-      <button class="btn-primary" type="submit">Confirmar alterações</button>
+      <button class="btn-primary" type="submit">Autorizar acesso</button>
       <button class="tab" type="button" id="installation-auth-cancel">Cancelar</button>
     </form>
   </dialog>
   <script src="api-client.js"></script>
+  <script src="visitor.js"></script>
+  <script src="solar-view.js"></script>
   <script src="installation-settings.js"></script>
   <script src="suporte.js"></script>
 </body>

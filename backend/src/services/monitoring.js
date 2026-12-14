@@ -1,4 +1,5 @@
 const { DEFAULT_DEMO_DEVICE_ID } = require("../repositories/shared");
+const { simulationReading } = require("./simulation");
 const { bounds } = require("./solar");
 const { httpError } = require("../middlewares/errors");
 const { createInstallationWeather } = require("./installation-weather");
@@ -188,15 +189,10 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
   }
   async function saveSimulation(selectedScenario, time = simulatedTime, entering = false) {
     const site = await installation(config.installationId);
-    const now = new Date();
-    const hour = Number(time.slice(0,2)) + Number(time.slice(3))/60;
-    const curve = hour > 6 && hour < 18 ? Math.sin(((hour - 6) / 12) * Math.PI) : 0;
-    const factor = selectedScenario === "nublado" ? 0.25 : selectedScenario === "falha_painel" ? 0.1 : 1;
-    const powerW = Math.round(Math.min(150000, site.installedPowerW * curve * factor));
-    const stamp = now.toISOString();
+    const stamp = new Date().toISOString();
     return persist({ installationId: site.id, deviceId: DEFAULT_DEMO_DEVICE_ID, source: "simulated",
-      measuredAt: stamp, receivedAt: stamp, timeBasis: "server", voltageV: 220,
-      currentA: Math.min(100, powerW / 220), powerW, temperatureC: 30 + curve * 20 * factor }, entering && selectedScenario === "falha_painel" ? [{installationId:site.id,deviceId:DEFAULT_DEMO_DEVICE_ID,source:"simulated",severity:"error",message:faultMessage,createdAt:stamp}] : []);
+      measuredAt: stamp, receivedAt: stamp, timeBasis: "server",
+      ...simulationReading(site.installedPowerW, selectedScenario, time) }, entering && selectedScenario === "falha_painel" ? [{installationId:site.id,deviceId:DEFAULT_DEMO_DEVICE_ID,source:"simulated",severity:"error",message:faultMessage,createdAt:stamp}] : []);
   }
   function simulate(nextScenario, time = null) {
     return exclusive(async () => {
@@ -249,6 +245,7 @@ function createMonitoring({ repository, config, weatherClient, publish, hasSubsc
     if (weatherPending) await weatherPending;
   }
   return { currentSource, snapshot, solar, ingest, simulate, enableSimulation, endSimulation, weather, refreshWeather, updateInstallation,
+    visitor: async (id, input) => climateCache.visitor(await installation(id), input),
     weatherState: async id => climateCache.state(await installation(id)),
     sendSnapshot: send => exclusive(async () => send(await snapshot())),
     history: async (id, selectedSource) => (await snapshot(id, selectedSource)).historico_hoje,

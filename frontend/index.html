@@ -76,7 +76,7 @@
           </section>
           <section class="dash-tile overview-power" aria-labelledby="power-title">
             <div class="dash-tile-heading"><h2 id="power-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#layers"/></svg> Monitoramento</h2></div>
-            <p class="tile-caption">Telemetria da instalação</p><div class="state-box" id="meter-empty"><svg class="icon" aria-hidden="true"><use href="icons.svg#chip"/></svg><strong>Aguardando o ESP32</strong><p>A primeira leitura do dispositivo aparecerá aqui.</p></div><div class="meter-layout" hidden><div class="electrical"><div class="instant"><span>Potência instantânea</span><strong><span id="m-pot">—</span> W</strong></div>
+            <p class="tile-caption" id="monitoring-scope">Telemetria da instalação</p><div class="state-box" id="meter-empty"><svg class="icon" aria-hidden="true"><use href="icons.svg#chip"/></svg><strong>Aguardando o ESP32</strong><p>A primeira leitura do dispositivo aparecerá aqui.</p></div><div class="meter-layout" hidden><div class="electrical"><div class="instant"><span>Potência instantânea</span><strong><span id="m-pot">—</span> W</strong></div>
               <dl><div><dt>Tensão</dt><dd id="v-val">— V</dd></div><div><dt>Corrente</dt><dd id="i-val">— A</dd></div><div><dt>Temperatura do painel</dt><dd><span id="m-temp">—</span> °C</dd></div></dl>
             </div><div class="meter-face"><div class="nominal-dial"><canvas id="gaugeChart" width="144" height="116" aria-hidden="true"></canvas><strong id="eff-pct">—</strong></div><span>Utilização nominal</span></div></div>
             <p class="meter-installed">Potência instalada <strong id="installed-power">— W</strong></p>
@@ -85,7 +85,7 @@
           </section>
         <section class="dash-tile alerts-tile" aria-labelledby="alerts-title">
           <div class="dash-tile-heading"><h2 id="alerts-title"><svg class="icon" aria-hidden="true"><use href="icons.svg#alert"/></svg>Alertas ativos</h2><label class="alert-audio"><input type="checkbox" id="alert-sound"> Som</label></div>
-          <p class="tile-caption">Ocorrências da instalação</p><div class="alert-list" id="alert-list">Consultando alertas…</div>
+          <p class="tile-caption" id="alerts-scope">Ocorrências da instalação</p><div class="alert-list" id="alert-list">Consultando alertas…</div>
           <a class="dash-link" href="paineis.html#hist-alertas">Histórico de alertas <span aria-hidden="true">↗</span></a>
         </section>
           <section class="dash-tile compare-panel" aria-labelledby="compare-title"><div class="dash-tile-heading"><h2 id="compare-title"><svg class="icon" aria-hidden="true"><use href="icons.svg#chart"/></svg> Previsto × medido</h2></div><p class="tile-caption">Energia da instalação hoje · kWh</p><dl id="compare-values" hidden><div><dt>Previsão do dia</dt><dd id="compare-forecast">—</dd></div><div><dt>Medição acumulada</dt><dd id="compare-measured">—</dd></div></dl><div class="state-box" id="compare-empty"><svg class="icon" aria-hidden="true"><use href="icons.svg#activity"/></svg><strong>Aguardando medições</strong><p>O comparativo usa energia integrada de leituras reais.</p></div><p id="compare-coverage" class="tile-caption"></p></section>
@@ -102,6 +102,14 @@
             </details><button class="dash-button" id="forecast-refresh" type="button">Consultar estimativa salva</button>
           </section>
 
+          <section class="dash-tile model-panel">
+            <details>
+              <summary>Simulação global · acesso restrito</summary>
+              <p>Afeta a instalação oficial para todos e grava amostras simuladas. Exige a senha de simulação.</p>
+              <button class="dash-button" type="button" id="sim-global">Configurar simulação global</button>
+              <button class="dash-button" type="button" id="sim-global-stop" hidden>Encerrar simulação global</button>
+            </details>
+          </section>
         </div>
       </div>
     </div>
@@ -136,6 +144,7 @@
     integrity="sha384-kzavj5fiMwLKzzD1f8S7TeoVIEi7uKHvbTA3ueZkrzYq75pNQUiUi6Dy98Q3fxb0" crossorigin="anonymous"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
   <script src="api-client.js"></script>
+  <script src="visitor.js"></script>
   <script src="solar-view.js"></script>
   <script src="overview.js"></script>
   <script src="app.js"></script>

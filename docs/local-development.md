@@ -19,7 +19,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 Preencha `POSTGRES_PASSWORD` no `.env` da raiz e `DEVICE_API_KEY`/`ADMIN_API_KEY` em `backend/.env`. O profile `app` monta uma URL de conexão; use letras, números, `_` e `-` nos valores `POSTGRES_USER`, `POSTGRES_DB` e `POSTGRES_PASSWORD`. A senha hexadecimal gerada atende a essa regra. Não publique os arquivos locais nem a URL preenchida.
 
-Para testar a simulação localmente, defina `SIMULATION_PASSWORD` em `backend/.env` e reinicie o backend. Use uma frase exclusiva de 12 a 128 caracteres ASCII imprimíveis, sem espaços nas extremidades. Coloque o valor entre aspas no arquivo se ele contiver espaços ou `#`. Com a variável vazia e `DEFAULT_SOURCE=real`, as rotas de simulação retornam `503`. O modo inicial simulado requer a senha configurada.
+A prévia do visitante funciona sem senha. Para testar a simulação global localmente, defina `SIMULATION_PASSWORD` em `backend/.env` e reinicie o backend. Use uma frase exclusiva de 12 a 128 caracteres ASCII imprimíveis, sem espaços nas extremidades. Coloque o valor entre aspas no arquivo se ele contiver espaços ou `#`. Com a variável vazia e `DEFAULT_SOURCE=real`, as rotas de simulação global retornam `503`. O modo inicial simulado requer a senha configurada.
 
 Em `backend/.env`, configure `DATABASE_URL` com o mesmo usuário, senha, banco e porta definidos na raiz, usando o host `127.0.0.1`. O arquivo de exemplo mostra o formato, sem uma senha utilizável. Mantenha `DATABASE_SSL=false` apenas para esse banco local.
 
@@ -40,7 +40,7 @@ Espere o PostgreSQL aparecer como `healthy` antes da migration. Ela deve termina
 
 `backend/server.js` agora conecta as rotas de `src/routes/api.js` ao serviço `src/services/monitoring.js` e ao repositório PostgreSQL. Antes de abrir a porta HTTP, executa o bootstrap idempotente de metadados; nenhuma medição é semeada. Erro de configuração, banco ou schema encerra a inicialização com código 1 e mensagem genérica, sem imprimir credenciais. `SIGINT`/`SIGTERM` encerram Socket.IO, tarefas e pool.
 
-`GET /api/health` retorna 200 somente após inicialização e consulta bem-sucedida da instalação; a indisponibilidade do banco retorna 503. `DEFAULT_SOURCE=real` mantém o dashboard aguardando medições. Para demonstração, use a operação administrativa de simulação ou configure explicitamente `DEFAULT_SOURCE=simulated`. As amostras de demonstração também são persistidas, com origem `simulated`; nunca são fallback de um banco indisponível.
+`GET /api/health` retorna 200 somente após inicialização e consulta bem-sucedida da instalação; a indisponibilidade do banco retorna 503. `DEFAULT_SOURCE=real` mantém o dashboard aguardando medições. Para experimentar cenários sem gravação, use **Simular dia**. A seção de simulação global protegida por senha e a opção `DEFAULT_SOURCE=simulated` produzem amostras persistentes de origem `simulated`.
 
 O frontend continua sendo servido pelo Live Server na porta 5500. Ele usa a API local na porta 3001. A configuração `ALLOWED_ORIGINS` precisa corresponder à origem exata do navegador.
 
@@ -79,3 +79,9 @@ Os testes em memória não comprovam execução de SQL, constraints do PostgreSQ
 A suíte inclui o contrato legado do ESP32, as novas rotas HTTP, eventos Socket.IO por WebSocket, falhas de persistência, inicialização/encerramento e um processo real do entrypoint contra uma conexão TCP sem protocolo PostgreSQL. Esse último teste confirma falha segura, não conexão com banco real. O teste opcional com `TEST_DATABASE_URL` também percorre HTTP → PostgreSQL → reinício → consulta de medições e manutenções, dentro do schema isolado.
 
 A preparação para produção foi validada com PostgreSQL 17 em um container descartável, com armazenamento temporário separado do volume de desenvolvimento. A configuração do profile `app` pode ser verificada sem iniciar serviços com `docker compose --profile app config --quiet`. Para a publicação, use a conexão e o comando próprios do Neon. [Guia de produção](production.md)
+
+### Validação do visitante
+
+Com o PostgreSQL local de teste acima, o pacote `playwright` disponível ao Node e o Chrome instalado, execute `node backend/test/browser/visitor-simulation.cjs` na raiz. O teste inicia API e servidor estático em portas aleatórias de loopback, cria um schema isolado e usa respostas meteorológicas de teste. As capturas de Canoas e Recife ficam em `output/visitor-simulation/`. A suíte Node continua independente do Playwright.
+
+Teste o encerramento abrindo uma aba nova após fechar a anterior. Reabrir a última aba fechada, duplicar uma aba ou restaurar a janela do navegador pode recuperar o conteúdo de `sessionStorage`. O sistema não limpa dados em `pagehide` ou `beforeunload`, pois esses eventos também ocorrem durante F5 e navegação. A restauração explícita em **Minha instalação** descarta cenário e personalização. A manutenção de demonstração tem lista própria por aba. O acesso administrativo usa somente memória da página.

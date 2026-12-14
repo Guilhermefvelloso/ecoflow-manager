@@ -2,6 +2,15 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 body { min-height:100vh; background:var(--bg); color:var(--text); }
+#visit-banner {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px;
+  margin:0 0 14px; padding:10px 14px; border:1px solid var(--border); border-radius:12px;
+  background:var(--bg2); color:var(--text); font-size:.86rem;
+}
+#visit-banner[hidden], #visit-banner [hidden] { display:none; }
+.visit-simulation { color:var(--text); text-underline-offset:3px; }
+.visit-location { display:block; color:var(--text2); overflow-wrap:anywhere; }
+#visit-banner .tab { min-height:36px; max-width:100%; }
 
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: var(--bg2); }

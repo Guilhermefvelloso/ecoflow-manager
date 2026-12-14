@@ -8,18 +8,19 @@
   if (!baseURL) throw new Error("Configure a origem pública da API no build do frontend.");
 
   async function requestJSON(path, options = {}) {
+    const { timeoutMs = local ? 15000 : 90000, ...request } = options;
     const controller = new AbortController();
-    const timeout = global.setTimeout(() => controller.abort(), local ? 15000 : 90000);
+    const timeout = global.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
-      const response = await global.fetch(baseURL + path, { ...options, signal });
+      const signal = request.signal ? AbortSignal.any([controller.signal, request.signal]) : controller.signal;
+      const response = await global.fetch(baseURL + path, { ...request, signal });
       if (!response.ok) {
         const error = new Error("Não foi possível concluir a solicitação à API.");
         error.status = response.status;
         error.retryAfter = Number(response.headers?.get?.("Retry-After")) || null;
         throw error;
       }
-      return await response.json();
+      return response.status === 204 ? null : await response.json();
     } finally {
       global.clearTimeout(timeout);
     }

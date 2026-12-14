@@ -71,9 +71,9 @@ function maintenance(body, installationId) {
   return { installationId, description, performedAt: date,
     deviceId: body.deviceId === undefined || body.deviceId === null ? null : uuid(body.deviceId) };
 }
-function installationSettings(body) {
+function installationSettings(body, { temporary = false } = {}) {
   record(body, ["name", "timezone", "latitude", "longitude", "panelCount", "panelPowerWp",
-    "tiltDeg", "azimuthDeg", "performanceRatio", "tariffPerKwh", "investment", "settingsRevision"]);
+    "tiltDeg", "azimuthDeg", "performanceRatio", "tariffPerKwh", "investment", ...(temporary ? [] : ["settingsRevision"])]);
   const name = text(body.name, 120);
   const timezone = text(body.timezone, 64);
   if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+$|^UTC$/.test(timezone) || /[\x00-\x1f\x7f]/.test(name)) {
@@ -99,7 +99,7 @@ function installationSettings(body) {
     performanceRatio: number(body.performanceRatio, 0.0001, 1),
     tariffPerKwh: number(body.tariffPerKwh, 0, 10000),
     investment: number(body.investment, 0, 10000000000000),
-    settingsRevision: whole(body.settingsRevision, 0, 2147483646),
+    ...(temporary ? {} : { settingsRevision: whole(body.settingsRevision, 0, 2147483646) }),
   };
 }
 module.exports = { UUID, SOURCES, uuid, record, text, number, iso, ingestion, selection, historyOptions, maintenance, installationSettings };

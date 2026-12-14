@@ -179,6 +179,11 @@
 .simulation-options input:focus-visible + span { outline: 2px solid var(--verde); outline-offset: 2px; }
 .simulation-summary { margin-block: 13px 9px; padding-top: 8px; border-top: 1px solid var(--border); }
 #simulation-start { width: 100%; min-height: 44px; }
+.installation-access { margin-top:18px; padding-top:14px; border-top:1px solid var(--border); }
+.installation-access p { color:var(--text2); margin:0 0 8px; font-size:.88rem; }
+.installation-access .tab { display:inline-flex; align-items:center; gap:6px; min-height:36px; }
+.installation-access [hidden] { display:none; }
+.installation-access .btn-primary:disabled, #installation-restore:disabled { opacity:.68; cursor:default; }
 @media (max-width: 950px) {
   .installation-layout { grid-template-columns:1fr; }
   .installation-model { position:static; order:-1; }

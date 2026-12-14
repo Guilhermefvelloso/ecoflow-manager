@@ -269,6 +269,12 @@ function createPostgresRepository(pool) {
         total=weather_request_counts.total+1, estimated_units=weather_request_counts.estimated_units+$4`,
       [bucket, operation, category, units]);
     },
+    reservePublicWeatherRequest(day, limit) {
+      return one(`INSERT INTO weather_request_counts (bucket,operation,category,total)
+        VALUES ($1,'public_budget','reservation',1)
+        ON CONFLICT (bucket,operation,category) DO UPDATE SET total=weather_request_counts.total+1
+        WHERE weather_request_counts.total<$2 RETURNING total`, [day, limit]);
+    },
     pruneWeatherRequests(before) {
       return query("DELETE FROM weather_request_counts WHERE bucket<$1", [before]);
     },

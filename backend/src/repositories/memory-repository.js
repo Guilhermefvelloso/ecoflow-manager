@@ -254,6 +254,14 @@ function createMemoryRepository() {
       row.estimatedUnits += units;
       weatherCounts.set(key, row);
     },
+    async reservePublicWeatherRequest(bucket, limit) {
+      const key = JSON.stringify([bucket, "public_budget", "reservation"]);
+      const row = weatherCounts.get(key) ?? { bucket, operation: "public_budget", category: "reservation", total: 0, estimatedUnits: 0 };
+      if (row.total >= limit) return null;
+      row.total++;
+      weatherCounts.set(key, row);
+      return { total: row.total };
+    },
     async pruneWeatherRequests(before) {
       for (const [key, row] of weatherCounts) if (row.bucket < before) weatherCounts.delete(key);
     },

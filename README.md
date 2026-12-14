@@ -4,7 +4,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Testes](https://img.shields.io/badge/Testes-162%20aprovados-2EA44F?style=for-the-badge)
+![Testes](https://img.shields.io/badge/Testes-175%20aprovados-2EA44F?style=for-the-badge)
 
 **Da luz aos dados — inteligência aplicada à energia solar.**
 
@@ -40,7 +40,7 @@ A plataforma transforma dados ambientais e parâmetros da instalação em inform
 | Relatórios | Consulta de registros e exportações CSV e PDF |
 | Minha instalação | Equipamentos, orientação, localização e informações financeiras |
 
-A plataforma também oferece uma apresentação interativa com painel solar 3D, cenários de simulação autenticados, modos claro e escuro e a assistente virtual de suporte Eva.
+A plataforma também oferece uma apresentação interativa com painel solar 3D, cenários de simulação por aba, modos claro e escuro e a assistente virtual de suporte Eva.
 
 ## Arquitetura do sistema
 
@@ -75,7 +75,7 @@ As estimativas são projeções do modelo, não medições físicas. Intervalos 
 | Histórico estimado | Diariamente, com recuperação controlada de lacunas |
 | Telemetria | Em tempo real, quando disponível |
 
-Os horários seguem o fuso da instalação. A navegação e os botões de atualização da instalação consultam o PostgreSQL. Uma mudança administrativa de localização ou geometria reaproveita o cache regional e, quando necessário, antecipa a atualização dos dados afetados. Buscas explícitas de outras cidades são independentes.
+Os horários oficiais seguem o fuso da instalação. A navegação oficial e seus botões de atualização consultam o PostgreSQL. Uma mudança administrativa de localização ou geometria reaproveita o cache regional e, quando necessário, antecipa a atualização dos dados afetados. Consultas públicas reaproveitam dados compatíveis, têm orçamento de rede próprio e são executadas sob demanda.
 
 O sistema persiste os agendamentos, deduplica chamadas, respeita o `Retry-After` do fornecedor e identifica dados antigos quando uma atualização falha. Nos planos gratuitos, a suspensão da infraestrutura pode atrasar a execução; após a retomada, apenas as janelas pendentes mais recentes são processadas.
 
@@ -89,11 +89,17 @@ Fonte meteorológica: [Open-Meteo](https://open-meteo.com/), com uso não comerc
 | Dia nublado | Redução da potência simulada |
 | Falha no painel | Redução significativa da potência do cenário agregado |
 
-A simulação exige uma senha exclusiva. Os registros artificiais são identificados como `simulated`, permanecem separados das estimativas e das medições reais e não substituem a ausência de hardware.
+No Painel energético, **Simular dia** funciona sem senha. A prévia usa a potência da instalação personalizada ou, na ausência dela, a potência oficial recebida da API. **Encerrar simulação** volta ao monitoramento recebido do servidor e mantém a personalização. A prévia não gera medições, alertas oficiais, histórico nem consultas ao Open-Meteo.
 
 Escolha o cenário e um horário antes de iniciar. A janela oferece atalhos às 09h, 12h e 15h. À noite, a geração simulada pode ser zero. O dashboard mostra o cenário e a hora enquanto a simulação está ativa.
 
-Em **Minha instalação**, visualize e personalize equipamento, localização e premissas financeiras. A potência total é calculada quando a quantidade e a potência por placa são conhecidas. Editar exige a chave administrativa. As novas premissas afetam as projeções e a simulação, e as estimativas históricas preservam os valores gravados.
+Em **Minha instalação**, use **Aplicar configuração temporária** para explorar equipamento, localização e premissas financeiras sem senha. A potência total é calculada a partir da quantidade de placas e da potência nominal por placa. A configuração fica na sessão da aba e acompanha a navegação e o F5. **Restaurar configuração oficial** remove a instalação personalizada e encerra a simulação temporária.
+
+A instalação e o cenário com horário ficam em `sessionStorage`. Ao fechar a aba e entrar em uma nova sessão independente, o EcoFlow carrega a instalação da API sem cenário temporário. Reabrir uma aba fechada ou restaurar a sessão do navegador pode recuperar a sessão anterior. Duplicar a aba ou abrir uma página com acesso à aba de origem também pode copiar o estado inicial. Depois da cópia, as abas são independentes. Para descartar explicitamente os dois estados, use **Restaurar configuração oficial** em **Minha instalação**.
+
+Em **Painéis e dispositivos**, o destino **Demonstração** permite registrar, editar e excluir até 50 manutenções na aba. A lista temporária é independente da instalação e da simulação. Selecione **Instalação oficial** para consultar os registros do servidor. A gravação, edição e exclusão oficiais exigem a chave administrativa.
+
+A sessão personalizada atualiza as estimativas energéticas e financeiras e identifica a ausência de histórico próprio. Medições do ESP32, histórico, alertas, manutenções e simulações globais continuam vinculados à instalação oficial. O acesso administrativo exige a chave existente e permite confirmar **Salvar instalação oficial** durante cinco minutos. A seção **Simulação global · acesso restrito** exige a senha exclusiva para iniciar, alterar ou encerrar a geração compartilhada de amostras `simulated`.
 
 ## Tecnologias
 
@@ -114,11 +120,11 @@ Em **Minha instalação**, visualize e personalize equipamento, localização e 
 ## Segurança e qualidade de software
 
 - Credenciais independentes para dispositivos, manutenção e simulação, mantidas fora do código.
-- Validação de entradas no backend e limitação de tentativas de autenticação da simulação.
+- Validação de entradas no backend e limitação de tentativas de autenticação da simulação global.
 - Cache regional persistente, deduplicação, agendamento centralizado e recuperação de dados após reinício.
 - Logs de diagnóstico sem exposição de valores sensíveis.
 - Migrations versionadas e permissões específicas no PostgreSQL.
-- **162 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
+- **175 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
 - Validação com Playwright das sete telas de gestão e da apresentação em desktop e celular.
 
 A disponibilidade da fonte meteorológica depende de seus limites e da infraestrutura utilizada; o sistema preserva os últimos dados válidos e sinaliza atrasos.
@@ -151,7 +157,7 @@ git clone https://github.com/Guilhermefvelloso/ecoflow-manager.git
 cd ecoflow-manager
 ```
 
-Prepare os arquivos `.env` locais a partir dos exemplos, conforme o [guia de desenvolvimento](docs/local-development.md). Nunca versione credenciais reais. Configure uma conexão local com PostgreSQL e as chaves independentes de dispositivo e administração; para simulação local, configure também `SIMULATION_PASSWORD`.
+Prepare os arquivos `.env` locais a partir dos exemplos, conforme o [guia de desenvolvimento](docs/local-development.md). Nunca versione credenciais reais. Configure uma conexão local com PostgreSQL e as chaves independentes de dispositivo e administração; para simulação global, configure também `SIMULATION_PASSWORD`.
 
 ```bash
 docker compose up -d postgres

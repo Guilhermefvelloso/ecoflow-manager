@@ -190,7 +190,8 @@
         element("best-note").textContent = best?.value > 0 ? number(best.value)+" kWh no melhor intervalo disponível" : "Sem pico de geração estimado";
         element("previous-energy").textContent = number(data.monthlyKWh)+" kWh";
         const historicalDescription = element("previous-note");
-        historicalDescription.textContent = (data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth.split("-").reverse().join("/");
+        historicalDescription.textContent = data.temporary ? "Instalação personalizada sem histórico próprio."
+          : (data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth.split("-").reverse().join("/");
         if (data.historyUsesPreviousSettings) {
           const details = document.createElement("a");
           details.href = "#model-details";
@@ -244,6 +245,7 @@
     refreshButton.addEventListener("click", () => refresh(true));
     document.querySelector(".estimate-tag").addEventListener("click",()=>{element("model-details").querySelector("details").open=true;});
     refresh();
+    window.addEventListener("ecoflow-visit-aged", () => refresh());
     window.addEventListener("ecoflow-weather", () => {
       const geometry = snapshotDashboard?.weather_revision?.[2];
       if (geometryRevision !== undefined && geometry !== geometryRevision) {
@@ -262,6 +264,6 @@
       geometryRevision = geometry;
       void refresh(true);
     });
-    setInterval(()=>{if (!document.hidden && Date.now() >= nextRead) refresh();},5000);
+    setInterval(()=>{if (!window.EcoFlowVisit?.current() && !document.hidden && Date.now() >= nextRead) refresh();},5000);
   });
 })();

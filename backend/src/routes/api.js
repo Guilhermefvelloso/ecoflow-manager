@@ -2,7 +2,10 @@ const express = require("express");
 const { requireKey, requireJson, validScenario } = require("../middlewares/security");
 const { deviceAuthentication } = require("../middlewares/device-auth");
 const { requireSimulationPassword } = require("../middlewares/simulation-auth");
+const { installationAdmin } = require("../middlewares/installation-admin");
+const { requestLimit, weatherConcurrency } = require("../middlewares/public-weather");
 const { asyncRoute, httpError } = require("../middlewares/errors");
+const { simulationReading } = require("../services/simulation");
 const validation = require("../validation/requests");
 
 function publicDevice(device) {
@@ -13,6 +16,10 @@ function publicDevice(device) {
 function registerApiRoutes({ app, config, repository, monitoring, weatherClient }) {
   const jsonBody = express.json({ limit: "8kb", strict: true, inflate: false });
   const adminOnly = requireKey("x-admin-key", config.adminApiKey);
+  const installationAccess = installationAdmin(adminOnly);
+  const publicLimit = requestLimit({ perOrigin: 45, total: 120 });
+  const publicWeather = weatherConcurrency();
+  const publicSearch = { reason: "public_search" };
   const simulationOnly = requireSimulationPassword(config.simulationPasswordDigest);
   const deviceOnly = deviceAuthentication(repository);
   const defaultInstallation = validation.uuid(config.installationId);
@@ -40,7 +47,9 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     if (!installation) throw httpError(404, "Instalação não encontrada.");
     res.json({ data: [installation] });
   }));
-  app.put("/api/instalacoes", adminOnly, requireJson, jsonBody, asyncRoute(async (req, res) => {
+  app.post("/api/admin/instalacao/sessao", requestLimit({ perOrigin: 12, total: 36 }), adminOnly, installationAccess.open);
+  app.delete("/api/admin/instalacao/sessao", installationAccess.close);
+  app.put("/api/instalacoes", installationAccess.authorize, requireJson, jsonBody, asyncRoute(async (req, res) => {
     const { installationId } = select(req, [], { source: false });
     res.json({ data: [await monitoring.updateInstallation(installationId, validation.installationSettings(req.body))] });
   }));
@@ -60,6 +69,16 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     const { measurement, created } = await monitoring.ingest(req.device, body);
     res.json({ status: "ok", modo: "real", created, measurementId: measurement.id });
   }));
+
+  // Cálculo puro, separado dos comandos autenticados e da cota meteorológica.
+  app.post("/api/simulacao/previa", requestLimit({ perOrigin: 90, total: 360 }), requireJson, jsonBody, (req, res) => {
+    const { cenario, hora, installedPowerW } = validation.record(req.body, ["cenario", "hora", "installedPowerW"]);
+    if (Object.keys(req.query).length || !hora || cenario === "reset" || !validScenario({ cenario, hora })) {
+      throw httpError(400, "Informe um cenário e um horário válidos.");
+    }
+    const power = validation.number(installedPowerW, Number.MIN_VALUE, 1e9);
+    res.json({ source: "simulated", temporary: true, ...simulationReading(power, cenario, hora) });
+  });
 
   app.post("/api/modo-simulado", simulationOnly, asyncRoute(async (req, res) => {
     select(req, [], { source: false });
@@ -107,6 +126,12 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
     const {installationId}=select(req,[],{source:false});
     res.json(await monitoring.solar(installationId));
   }));
+
+  app.post("/api/estimativas/personalizadas", publicLimit, requireJson, jsonBody, asyncRoute(publicWeather(async (req, res) => {
+    const { installationId } = select(req, [], { source: false });
+    const input = validation.installationSettings(req.body, { temporary: true });
+    res.json(await monitoring.visitor(installationId, input));
+  })));
 
   app.get("/api/admin/meteorologia", adminOnly, asyncRoute(async (req, res) => {
     const { installationId } = select(req, [], { source: false });
@@ -179,15 +204,15 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
   }));
 
   // Consulta local à requisição: não altera instalação, modo ou eventos.
-  app.get("/api/buscar-cidade/:nome", asyncRoute(async (req, res) => {
-    const nome = req.params.nome.trim();
+  app.get("/api/buscar-cidade/:nome", publicLimit, asyncRoute(publicWeather(async (req, res) => {
+    const nome = req.params.nome.trim().replace(/\s+/g, " ");
     if (nome.length < 2 || nome.length > 120 || /[\x00-\x1f\x7f<>]/.test(nome)) {
       throw httpError(400, "Informe uma cidade entre 2 e 120 caracteres válidos.");
     }
     const queryKeys = Object.keys(req.query);
     if (req.query.sugestoes === "1" && queryKeys.length === 1) {
       if (nome.length < 3) throw httpError(400, "Informe pelo menos três caracteres.");
-      return res.json({ data: await weatherClient.findCities(nome) });
+      return res.json({ data: await weatherClient.findCities(nome, 5, publicSearch) });
     }
     if (queryKeys.some(key => !["lat", "lon"].includes(key))) throw httpError(400, "Parâmetro de consulta não permitido.");
     let local;
@@ -201,17 +226,17 @@ function registerApiRoutes({ app, config, repository, monitoring, weatherClient 
       }
       local = { cidade: nome, lat: Number(lat), lon: Number(lon) };
     }
-    if (!local) local = await weatherClient.findCity(nome);
+    if (!local) local = await weatherClient.findCity(nome, publicSearch);
     const site = await repository.getInstallation(config.installationId);
-    const result = await weatherClient.getWeather({ ...local, timezone:"auto" });
+    const result = await weatherClient.getWeather({ ...local, timezone:"auto" }, publicSearch);
     if (weatherClient.getSolar) {
       try {
         const projection={...site,latitude:local.lat,longitude:local.lon,timezone:result.timezone || site.timezone};
-        result.solar=require("../services/solar").summarize(await weatherClient.getSolar(projection,1),projection);
+        result.solar=require("../services/solar").summarize(await weatherClient.getSolar(projection,1,publicSearch),projection);
       } catch { result.solar=null; }
     }
     res.json({ ...local, timezone:site.timezone, ...result });
-  }));
+  })));
 }
 
 module.exports = { registerApiRoutes };

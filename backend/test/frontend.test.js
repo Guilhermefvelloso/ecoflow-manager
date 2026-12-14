@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../../frontend/app.js"), "utf8");
+const visitSource = fs.readFileSync(path.join(__dirname, "../../frontend/visitor.js"), "utf8");
 const clientSource = fs.readFileSync(path.join(__dirname, "../../frontend/api-client.js"), "utf8");
 
 // DOM mínimo: captura os pontos de inserção e o ciclo dos gráficos, sem rede ou dependências.
@@ -59,7 +60,7 @@ class Element {
   reportValidity() { this.validityReported = true; return !this.validationMessage; }
 }
 
-function environment({ storage = {}, fetcher, hostname = "localhost", backend } = {}) {
+function environment({ storage = {}, session = new Map(), fetcher, hostname = "localhost", backend } = {}) {
   const document = new Element("document");
   document.body = document.appendChild(new Element("body"));
   document.createElement = tag => new Element(tag);
@@ -80,6 +81,8 @@ function environment({ storage = {}, fetcher, hostname = "localhost", backend } 
       }
     }
   }
+  // Os testes de escrita anteriores exercitam a opção oficial autenticada.
+  document.getElementById("manut-scope").value = "official";
   const values = new Map(Object.entries(storage));
   const calls = [], alerts = [], intervals = [], timers = new Map(), charts = [], activeCharts = new Map(), blobs = [], pdfs = [];
   let nextTimer = 0;
@@ -92,6 +95,9 @@ function environment({ storage = {}, fetcher, hostname = "localhost", backend } 
       text(value) { this.texts.push(value); }
       save(filename) { this.filename = filename; }
     } },
+    crypto:require("node:crypto").webcrypto,
+    addEventListener: (type, handler) => document.addEventListener(type, handler),
+    sessionStorage:{ getItem:key => session.get(key) ?? null, setItem:(key, value) => session.set(key, String(value)), removeItem:key => session.delete(key) },
     localStorage:{ getItem:key => values.get(key) ?? null, setItem:(key, value) => values.set(key, String(value)) },
     fetch:(url, options) => { calls.push({ url, options }); return fetcher ? fetcher(url, options) : new Promise(() => {}); },
     alert:message => alerts.push(message),
@@ -111,8 +117,9 @@ function environment({ storage = {}, fetcher, hostname = "localhost", backend } 
   context.window = context;
   vm.createContext(context);
   vm.runInContext(clientSource, context, { filename:"frontend/api-client.js" });
+  vm.runInContext(visitSource, context, { filename:"frontend/visitor.js" });
   vm.runInContext(source, context, { filename:"frontend/app.js" });
-  return { context, document, calls, alerts, values, intervals, timers, charts, activeCharts, blobs, pdfs };
+  return { context, document, session, calls, alerts, values, intervals, timers, charts, activeCharts, blobs, pdfs };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -180,7 +187,7 @@ test("manutenções rejeitam dados malformados e descrição acima do limite", (
   }
 });
 
-test("simulação solicita sua senha e envia apenas o header próprio", async () => {
+test("simulação global solicita sua senha e envia apenas o header próprio", async () => {
   const env = environment({ fetcher:() => response({ status:"ok" }) });
   const pending = env.context.simular("nublado", "12:00");
   const input = env.document.getElementById("simulation-password");

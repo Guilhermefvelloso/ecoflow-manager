@@ -2,6 +2,7 @@
 (() => {
   let cached, pending, refreshed = 0;
   async function load(force = false) {
+    if (window.EcoFlowVisit?.current()) return (await window.EcoFlowVisit.load(force)).solar;
     const due = Date.parse(cached?.meteorologia?.nextScheduledAt);
     const retry = Date.parse(cached?.meteorologia?.retryAt);
     const now = Date.now();
@@ -22,6 +23,7 @@
     }).format(new Date(value));
     const labels = {
       rate_limited: "Limite temporário do Open-Meteo",
+      public_limited: "Limite diário de consultas públicas atingido",
       failed: "Falha na atualização",
       delayed: "Atualização atrasada",
       unavailable: "Dados ainda indisponíveis",
@@ -45,6 +47,10 @@
     const header = ["Data", "Origem", "Energia (kWh)", "Economia projetada (BRL)", "Fuso", "Provedor", "Consulta UTC", "Base antiga", "Natureza", "kWp nominal", "Desempenho", "Irradiância utilizada"];
     const rows = data.days.slice(1).map(d => [d.date, "estimated", d.energyKWh, d.savings, data.timezone,
       data.assumptions.provider, data.generatedAt, data.stale ? "sim" : "não", "forecast", data.assumptions.installedPowerW / 1000, data.assumptions.ratio, data.assumptions.radiation]);
+    if (data.temporary) {
+      header.push("Instalação", "Latitude", "Longitude");
+      for (const row of rows) row.push("sessão temporária", data.assumptions.latitude, data.assumptions.longitude);
+    }
     const name = "ecoflow_previsao_" + data.days[0].date;
     if (format === "CSV") {
       const csv = [header, ...rows].map(row => row.join(";")).join("\r\n");
@@ -63,7 +69,8 @@
     doc.text(["Origem: estimated | Dados: Open-Meteo | " + data.timezone,
       "Consulta: " + data.generatedAt + (data.stale ? " (base antiga)" : ""),
       fmt(data.assumptions.installedPowerW / 1000) + " kWp | Desempenho: " + fmt(data.assumptions.ratio * 100) + "%",
-      "Tarifa: R$ " + fmt(data.tariffPerKwh) + " / kWh"], 16, 35);
+      "Tarifa: R$ " + fmt(data.tariffPerKwh) + " / kWh",
+      ...(data.temporary ? ["Sessão temporária | " + data.assumptions.latitude + "°, " + data.assumptions.longitude + "°"] : [])], 16, 35);
     rows.forEach(([date, , energy, savings], i) =>
       doc.text(date + "     " + (energy == null ? "Cobertura insuficiente" : fmt(energy) + " kWh     R$ " + fmt(savings)), 16, 70 + i * 9));
     doc.save(name + ".pdf");
@@ -90,6 +97,7 @@
     reload.onclick = () => refresh(true);
     const disclosure = panel.closest("details");
     disclosure.addEventListener("toggle", () => { if (disclosure.open && !reload.disabled) refresh(false); });
+    window.addEventListener("ecoflow-visit-aged", () => { if (disclosure.open && !reload.disabled) refresh(false); });
   }
   document.addEventListener("DOMContentLoaded",()=>{
     const forecastExport = document.getElementById("forecast-export");
@@ -205,7 +213,8 @@
         panel.querySelector(".solar-total strong").textContent = fmt(data.days[0]?.energyKWh);
         drawProfile(data);
         row(metrics,"Economia projetada hoje","R$ "+fmt(data.days[0]?.savings));
-        row(metrics,(data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth,fmt(data.monthlyKWh)+" kWh");
+        row(metrics,data.temporary ? "Histórico da sessão" : (data.historyUsesPreviousSettings ? "Histórico · configuração anterior · " : "Estimativa histórica · ")+data.previousMonth,
+          data.temporary ? "Sem histórico próprio" : fmt(data.monthlyKWh)+" kWh");
         if (data.historyAssumptions?.length) row(metrics, "Premissas do histórico", historyText(data.historyAssumptions));
         daysList.replaceChildren();
         const forecastDays = data.days.slice(1);
@@ -222,9 +231,10 @@
       finally {action.disabled=false;}
     }
     action.onclick=()=>refresh(true);refresh();
+    window.addEventListener("ecoflow-visit-aged", () => refresh());
     let nextRead = Date.now() + 60000;
     setInterval(()=>{
-      if (document.hidden || (!displayed?.meteorologia?.awaitingCompatible && Date.now() < nextRead)) return;
+      if (window.EcoFlowVisit?.current() || document.hidden || (!displayed?.meteorologia?.awaitingCompatible && Date.now() < nextRead)) return;
       nextRead = Date.now() + 60000;
       refresh();
     },5000);
