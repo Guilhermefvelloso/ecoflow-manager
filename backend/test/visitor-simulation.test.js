@@ -1,15 +1,55 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { environment, flush, response } = require("./frontend.test");
-const { simulationReading } = require("../src/services/simulation");
+const series = require(path.join(__dirname, "../../frontend/simulation-series.js"));
 
-const official = { origem:"real", instalacao_nome:"Paracambi", timezone:"America/Sao_Paulo",
-  potencia_instalada:2800, potencia:210, dados_disponiveis:true, alertas:[], historico_hoje:[] };
-function page(session, fetcher = (url, options) => {
-  assert.ok(url.endsWith("/api/simulacao/previa"));
-  const {cenario,hora,installedPowerW} = JSON.parse(options.body);
-  return response({source:"simulated",temporary:true,...simulationReading(installedPowerW,cenario,hora)});
-}) {
+const timezone = "America/Sao_Paulo";
+const official = { origem:"real", instalacao_nome:"Paracambi", timezone, potencia_instalada:2800, potencia:210,
+  dados_disponiveis:true, alertas:[], historico_alertas:[], historico_hoje:[] };
+const officialSite = { name:"Paracambi", timezone, latitude:-22.6, longitude:-43.7, installedPowerW:2800, performanceRatio:0.85,
+  panelCount:5, panelPowerWp:560, tariffPerKwh:0.95, investment:15000 };
+const sites = {
+  Canoas: { latitude:-29.92, longitude:-51.18 },
+  Recife: { latitude:-8.05, longitude:-34.9 },
+};
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone:timezone });
+const ready = { stale:false, status:"ready", validUntil:"2099-01-01T00:00:00.000Z", fetchedAt:"2026-12-17T03:00:00.000Z" };
+// Previsão horária no formato de /api/estimativas: geração entre 06:00 e 19:00 locais.
+function hourly(peakW) {
+  const date = today();
+  return Array.from({ length:24 }, (_, hour) => ({
+    endAt:new Date(series.localToUtc(date, (hour + 1) * 60, timezone)).toISOString(),
+    powerW:hour + 1 >= 7 && hour + 1 <= 19 ? peakW * Math.sin(Math.PI * (hour + 1 - 6.5) / 13) : 0,
+  }));
+}
+function solar(site) {
+  return { source:"estimated", timezone, tariffPerKwh:site.tariffPerKwh, investment:site.investment, current:null,
+    days:[{ date:today(), energyKWh:10, savings:9.5 }], hours:hourly(site.installedPowerW * 0.6),
+    assumptions:{ installedPowerW:site.installedPowerW, ratio:site.performanceRatio, latitude:site.latitude, longitude:site.longitude, tilt:null, azimuth:null },
+    generatedAt:"2026-12-17T03:00:00.000Z", stale:false, meteorologia:ready };
+}
+function visitorPayload(body, clima = null) {
+  const site = { ...body, installedPowerW:body.panelCount * body.panelPowerWp };
+  return { installation:site, clima, previsao:[], meteorologia:ready, previsao_meteorologia:ready, solar:{ ...solar(site), temporary:true } };
+}
+// Responde somente às leituras que a simulação pode fazer; qualquer outra chamada fica registrada.
+function api(unexpected = [], clima = null) {
+  return (url, options = {}) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/api/estimativas/personalizadas" && options.method === "POST") return response(visitorPayload(JSON.parse(options.body), clima));
+    if (pathname === "/api/estimativas" && !options.method) return response(solar(officialSite));
+    if (pathname === "/api/instalacoes" && !options.method) return response({ data:[officialSite] });
+    if (pathname === "/api/dispositivos") return response({ data:[
+      { id:"00000000-0000-4000-8000-000000000002", name:"ESP32 principal", kind:"aggregate", source:"real", active:true },
+      { id:"00000000-0000-4000-8000-000000000003", name:"Simulador de demonstração", kind:"virtual", source:"simulated", active:true },
+    ], timezone });
+    if (pathname === "/api/manutencoes") return response({ data:[] });
+    unexpected.push(url);
+    return response({ erro:"inesperada" }, 404);
+  };
+}
+function page(session, fetcher = api()) {
   const env = environment({session,fetcher});
   env.visit = env.context.EcoFlowVisit;
   env.text = id => env.document.getElementById(id).textContent;
@@ -17,47 +57,79 @@ function page(session, fetcher = (url, options) => {
   return env;
 }
 function apply(env, name, panelCount) {
-  env.visit.apply({name, panelCount, panelPowerWp:560, timezone:official.timezone, latitude:-20, longitude:-43,
+  env.visit.apply({name, panelCount, panelPowerWp:560, timezone, ...sites[name],
     investment:10000, tariffPerKwh:1, performanceRatio:0.85}, {installedPowerW:2800});
 }
+function expected(name, panelCount, scenario, time, options = {}) {
+  const site = name === "Paracambi" ? officialSite : { ...sites[name], installedPowerW:panelCount * 560, performanceRatio:0.85, panelCount, panelPowerWp:560 };
+  return series.buildSimulatedDay({ date:today(), timezone, installedPowerW:site.installedPowerW, panelCount:site.panelCount,
+    panelPowerWp:site.panelPowerWp, performanceRatio:site.performanceRatio, scenario, time, latitude:site.latitude, longitude:site.longitude,
+    hourlyForecast:"hourlyForecast" in options ? options.hourlyForecast : hourly(site.installedPowerW * 0.6), airTemperature:null });
+}
+const watts = value => value.toLocaleString("pt-BR", { minimumFractionDigits:0, maximumFractionDigits:0 });
+const lastPower = (...args) => watts(expected(...args).samples.at(-1).powerW);
+async function settle() { for (let i = 0; i < 12; i++) await flush(); }
 
-test("simular na aba usa apenas a prévia sem credenciais e separa dois visitantes", async () => {
+test("simular na aba calcula a série no navegador, sem credenciais nem prévia no servidor, e separa dois visitantes", async () => {
   const a = page(), b = page();
   apply(a,"Canoas",10);
   apply(b,"Recife",5);
   a.context.simulateVisit("ceu_limpo","12:00");
   b.context.simulateVisit("nublado","15:00");
-  await flush();
-  assert.equal(a.text("m-pot"),"5.600");
-  assert.equal(b.text("m-pot"),"495");
+  await settle();
+  assert.equal(a.text("m-pot"), lastPower("Canoas",10,"ceu_limpo","12:00"));
+  assert.equal(b.text("m-pot"), lastPower("Recife",5,"nublado","15:00"));
+  assert.notEqual(a.text("m-pot"), b.text("m-pot"));
   for (const env of [a,b]) {
-    assert.equal(env.calls.length,1);
-    assert.ok(env.calls[0].url.endsWith("/api/simulacao/previa"));
-    assert.deepEqual(Object.keys(env.calls[0].options.headers),["Content-Type"]);
+    assert.equal(env.calls.some(call => call.url.includes("/api/simulacao/previa")), false);
+    const writes = env.calls.filter(call => call.options?.method && call.options.method !== "GET");
+    assert.ok(writes.length >= 1);
+    assert.equal(writes.every(call => call.url.endsWith("/api/estimativas/personalizadas")), true);
+    assert.deepEqual(Object.keys(writes[0].options.headers),["Content-Type"]);
     assert.equal(env.document.getElementById("sim-auth-dialog"),null);
     assert.equal(env.values.size,0);
+    // A sessão guarda apenas a configuração e o cenário, nunca as amostras.
+    assert.deepEqual([...env.session.keys()].sort(), ["ecoflow.simulation.v1","ecoflow.visit.v1"]);
+    assert.ok(env.session.get("ecoflow.simulation.v1").length < 60);
     assert.match(env.text("simulation-state"),/Simulação temporária — somente nesta sessão/);
     assert.doesNotMatch(env.text("data-source"),/última leitura|real|oficial/);
+    assert.doesNotMatch(env.text("alerts-scope") + env.text("monitoring-scope"),/Paracambi|oficial/);
   }
+  assert.match(a.text("compare-measured-label"), /Simulada até 12:00/);
   a.context.simulateVisit("falha_painel","12:00");
-  await flush();
-  assert.equal(a.text("m-pot"),"560");
-  assert.equal(b.text("m-pot"),"495");
+  await settle();
+  const fault = expected("Canoas",10,"falha_painel","12:00");
+  assert.equal(a.text("m-pot"), watts(fault.samples.at(-1).powerW));
+  assert.match(a.text("alert-list"), new RegExp("Falha simulada: queda abrupta de geração às " + fault.summary.fault.time));
+  assert.match(a.text("alert-list"), /Simulada ·/);
+  assert.equal(b.text("m-pot"), lastPower("Recife",5,"nublado","15:00"));
   assert.equal(b.visit.simulation().hora,"15:00");
+  assert.doesNotMatch(b.text("alert-list"), /Falha simulada/);
   assert.equal(official.potencia,210);
 });
 
-test("navegação e F5 recuperam os dois estados, encerrar preserva a instalação e restaurar encerra ambos", async () => {
+test("navegação e F5 recuperam a mesma série, encerrar preserva a instalação e restaurar encerra ambos", async () => {
   const a = page();
   apply(a,"Canoas",10);
   a.context.simulateVisit("nublado","12:00");
-  await flush();
+  await settle();
+  const before = a.text("m-pot");
   const reload = page(a.session);
-  await flush();
-  assert.equal(reload.text("m-pot"),"1.400");
+  await settle();
+  assert.equal(reload.text("m-pot"), before);
+  assert.equal(reload.text("m-pot"), lastPower("Canoas",10,"nublado","12:00"));
   assert.match(reload.text("monitoring-scope"),/Canoas/);
   reload.context.simulateVisit("encerrar");
-  assert.equal(reload.text("m-pot"),"210");
+  // Sem simulação, a sessão personalizada não mostra a telemetria da instalação oficial.
+  assert.equal(reload.text("m-pot"),"—");
+  assert.equal(reload.text("meter-empty-title"),"Sem dispositivo físico");
+  assert.match(reload.text("meter-empty-text"),/Simular dia/);
+  assert.equal(reload.text("installed-power"),"5.600 W");
+  assert.match(reload.text("alerts-scope"),/^Canoas · 5,6 kWp$/);
+  assert.match(reload.text("monitoring-scope"),/^Canoas · 5,6 kWp$/);
+  assert.equal(reload.text("compare-empty-title"),"Sem medições na sessão");
+  assert.doesNotMatch(reload.text("compare-empty-title") + reload.text("compare-empty-text"),/Aguardando medições/);
+  assert.doesNotMatch(reload.text("data-source") + reload.text("alert-list"),/Paracambi|oficial|ESP32/);
   assert.equal(reload.visit.current().installedPowerW,5600);
   assert.equal(reload.visit.simulation(),null);
   reload.context.simulateVisit("ceu_limpo","12:00");
@@ -67,40 +139,207 @@ test("navegação e F5 recuperam os dois estados, encerrar preserva a instalaç�
   assert.equal(restored.visit.simulation(),null);
   assert.equal(restored.calls.length,0);
   assert.equal(restored.text("installed-power"),"2.800 W");
+  assert.equal(restored.text("meter-empty-title"),"Aguardando o ESP32");
 });
 
-test("evento oficial não recalcula prévia nem substitui cenário, encerramento mostra a última telemetria", async () => {
+test("visitante sem personalização simula a oficial; eventos oficiais não recalculam e encerrar mostra a telemetria", async () => {
   const a = page();
   a.context.simulateVisit("ceu_limpo","00:00");
-  await flush();
-  for (let i=1;i<=5;i++) a.context.atualizarDashboard({...official,potencia:300+i});
+  await settle();
   assert.equal(a.text("m-pot"),"0");
-  assert.equal(a.calls.length,1);
   assert.equal(a.text("eff-pct"),"0%");
+  const calls = a.calls.length;
+  assert.deepEqual(a.calls.map(call => new URL(call.url).pathname).sort(), ["/api/estimativas","/api/instalacoes"]);
+  assert.equal(a.calls.every(call => !call.options?.method),true);
+  for (let i=1;i<=5;i++) a.context.atualizarDashboard({...official,potencia:300+i});
+  await settle();
+  assert.equal(a.text("m-pot"),"0");
+  assert.equal(a.calls.length,calls);
+  a.context.simulateVisit("ceu_limpo","12:00");
+  await settle();
+  assert.equal(a.text("m-pot"), lastPower("Paracambi",5,"ceu_limpo","12:00"));
   a.context.simulateVisit("encerrar");
   assert.equal(a.text("m-pot"),"305");
-  assert.equal(a.calls.length,1);
   assert.equal(page().visit.simulation(),null);
 });
 
-test("respostas atrasadas e falhas não restauram cenário encerrado nem apresentam leituras reais como artificiais", async () => {
-  let release;
-  const a = page(undefined, () => new Promise(resolve => { release = resolve; }));
+test("respostas atrasadas e falhas não restauram cenário encerrado nem apresentam leituras reais como simuladas", async () => {
+  const pending = [], unexpected = [];
+  const base = api(unexpected);
+  const a = page(undefined, (url, options) => new URL(url).pathname === "/api/estimativas"
+    ? new Promise(resolve => pending.push(resolve)) : base(url, options));
   a.context.simulateVisit("ceu_limpo","12:00");
-  const first = release;
   a.context.simulateVisit("falha_painel","13:00");
-  release(response({},429));
-  await flush();
-  first(response({temporary:true,source:"simulated",...simulationReading(2800,"ceu_limpo","12:00")}));
-  await flush();
-  assert.equal(a.text("m-pot"),"—");
-  assert.match(a.text("data-source"),/indisponível/);
+  await settle();
+  assert.equal(pending.length, 2);
+  // Sem previsão horária, a série usa a janela 06h-18h e continua simulada.
+  pending[1](await response({},429).catch(error => error));
+  await settle();
+  assert.equal(a.text("m-pot"), lastPower("Paracambi",5,"falha_painel","13:00",{ hourlyForecast:null }));
+  assert.match(a.text("data-source"),/Simulação temporária/);
+  assert.doesNotMatch(a.text("data-source"),/real|oficial/);
+  pending[0](await response(solar(officialSite)));
+  await settle();
+  assert.equal(a.text("m-pot"), lastPower("Paracambi",5,"falha_painel","13:00",{ hourlyForecast:null }));
   a.context.simulateVisit("nublado","14:00");
   a.context.simulateVisit("encerrar");
-  release(response({temporary:true,source:"simulated",...simulationReading(2800,"nublado","14:00")}));
-  await flush();
+  for (const release of pending.slice(2)) release(await response(solar(officialSite)));
+  await settle();
   assert.equal(a.text("m-pot"),"210");
   assert.equal(a.visit.simulation(),null);
+  assert.deepEqual(unexpected, []);
+});
+
+test("Geração, Economia, Painéis e Relatórios usam a mesma série com origem simulada e sem gravação", async () => {
+  const session = new Map(), unexpected = [];
+  const setup = page(session);
+  apply(setup,"Canoas",7);
+  setup.visit.selectSimulation("falha_painel","13:00");
+  const day = expected("Canoas",7,"falha_painel","13:00");
+  const two = value => value.toLocaleString("pt-BR", { minimumFractionDigits:2, maximumFractionDigits:2 });
+
+  const generation = environment({ session, fetcher:api(unexpected) });
+  generation.context.initEnergia(true);
+  await settle();
+  const text = (env, id) => env.document.getElementById(id).textContent;
+  assert.equal(text(generation,"m-gen"), two(day.summary.energyKWh));
+  assert.match(text(generation,"energy-source"), /Simulação temporária.*Canoas · 3,92 kWp.*Origem: Simulada/);
+  assert.equal(text(generation,"gen-legend"), "Potência simulada (kW)");
+  assert.equal(generation.activeCharts.get("genChart").data.datasets[0].data.length, day.samples.length);
+  assert.match(text(generation,"history-body"), /Simulada/);
+  assert.doesNotMatch(text(generation,"history-body"), /Real/);
+
+  const economy = environment({ session, fetcher:api(unexpected) });
+  economy.context.initEnergia(false);
+  await settle();
+  assert.equal(text(economy,"m-eco"), two(day.summary.energyKWh * 1));
+  assert.match(text(economy,"energy-source"), /Origem: Simulada/);
+  assert.equal(text(economy,"impact-title"), "Economia hoje (simulada)");
+  // Sem simulação (filtro de origem ou encerramento), o título volta ao original.
+  economy.context.renderEnergia({ ...official, energia_mes:100, custo_kwh:1 });
+  assert.equal(text(economy,"impact-title"), "Impacto no mês");
+  // Geração não tem o título de Economia e continua com o seu.
+  assert.doesNotMatch(require("node:fs").readFileSync(path.join(__dirname, "../../frontend/geracao.html"), "utf8"), /impact-title/);
+
+  const panels = environment({ session, fetcher:api(unexpected) });
+  panels.context.initPaineis();
+  await settle();
+  const last = day.samples.at(-1);
+  assert.equal(text(panels,"p-potencia"), watts(last.panels.reduce((sum, panel) => sum + panel.powerW, 0)));
+  assert.equal(panels.activeCharts.get("painelBarChart").data.labels.length, 7);
+  assert.equal(text(panels,"p-alerta"), "7");
+  assert.match(text(panels,"hist-alertas"), /Falha simulada: queda abrupta de geração às/);
+  const select = panels.document.getElementById("historico-dispositivo");
+  const options = select.children.map(option => option.textContent);
+  assert.deepEqual(options, ["ESP32 principal · Real", "Simulador de demonstração · Simulada"]);
+  assert.equal(select.children[1].value, "sessao-simulada");
+  // "Dispositivos cadastrados" não recebe o simulador: ele existe só no seletor do gráfico por dispositivo.
+  assert.match(text(panels,"op-registry"), /ESP32 principal/);
+  assert.doesNotMatch(text(panels,"op-registry"), /Simulador de demonstração/);
+  select.value = "sessao-simulada";
+  await select.dispatch("change");
+  await settle();
+  assert.equal(panels.activeCharts.get("performanceChart").data.datasets[0].data.length, Math.min(100, day.samples.length));
+  assert.equal(panels.calls.some(call => call.url.includes("/api/medicoes") || call.url.includes("00000000-0000-4000-8000-000000000003")), false);
+
+  const reports = environment({ session, fetcher:api(unexpected) });
+  reports.context.initRelatorios();
+  await settle();
+  assert.equal(text(reports,"report-count"), String(Math.min(100, day.samples.length)));
+  assert.equal(text(reports,"report-count-label"), "medições simuladas");
+  assert.match(text(reports,"report-installation"), /Canoas · 3,92 kWp/);
+  assert.match(text(reports,"report-rows"), /Sessão simulada/);
+  reports.context.exportarCSV();
+  const csv = await reports.blobs[0].text();
+  const rows = csv.trim().split("\n").slice(1);
+  assert.equal(rows.length, Math.min(100, day.samples.length));
+  assert.equal(rows.every(row => row.startsWith('"simulated"')), true);
+  assert.doesNotMatch(csv, /"real"/);
+  reports.context.exportarPDF();
+  assert.equal(reports.pdfs[0].filename, "ecoflow_medicoes_simuladas_ate100.pdf");
+  assert.match(reports.pdfs[0].texts.join("\n"), /Origem: simulated/);
+
+  for (const env of [generation, economy, panels, reports]) {
+    assert.equal(env.calls.some(call => /\/api\/(dados|simular|modo-simulado|encerrar-simulacao|admin|simulacao\/previa)/.test(call.url)), false);
+    assert.equal(env.calls.filter(call => call.options?.method && call.options.method !== "GET")
+      .every(call => call.url.endsWith("/api/estimativas/personalizadas")), true);
+    assert.equal(env.values.size, 0);
+  }
+  assert.deepEqual(unexpected, []);
+});
+
+test("sessão personalizada sem simulação troca os textos da instalação oficial pelos da sessão", async () => {
+  const session = new Map(), unexpected = [];
+  apply(page(session),"Canoas",7);
+  const text = (env, id) => env.document.getElementById(id).textContent;
+  const generation = environment({ session, fetcher:api(unexpected) });
+  generation.context.initEnergia(true);
+  await settle();
+  assert.equal(text(generation,"energy-source"), "Canoas · 3,92 kWp · Sem dispositivo físico · ative Simular dia para ver uma demonstração.");
+  assert.match(text(generation,"gen-empty"), /Sem dispositivo físico/);
+  const economy = environment({ session, fetcher:api(unexpected) });
+  economy.context.initEnergia(false);
+  await settle();
+  assert.match(text(economy,"energy-source"), /^Canoas · 3,92 kWp/);
+  const panels = environment({ session, fetcher:api(unexpected) });
+  panels.context.initPaineis();
+  await settle();
+  assert.match(text(panels,"panels-scope"), /^Canoas · 3,92 kWp · Sem dispositivo físico/);
+  assert.equal(text(panels,"status-txt"), "Sem dispositivo físico na sessão");
+  assert.deepEqual(panels.document.getElementById("historico-dispositivo").children.map(option => option.textContent), ["ESP32 principal · Real"]);
+  assert.equal(text(economy,"impact-title"), "Impacto no mês");
+  const reports = environment({ session, fetcher:api(unexpected) });
+  reports.context.initRelatorios();
+  await settle();
+  assert.equal(text(reports,"report-installation"), "Canoas · 3,92 kWp");
+  assert.equal(text(reports,"report-count"), "0");
+  assert.equal(text(reports,"report-count-label"), "medições na sessão");
+  assert.equal(text(reports,"data-source"), "Instalação personalizada — sessão temporária · sem medições");
+  assert.equal(text(reports,"report-zone"), timezone);
+  assert.match(text(reports,"relatorio-empty"), /Sem dispositivo físico na sessão.*Simular dia/);
+  assert.equal(reports.document.getElementById("report-csv").disabled, true);
+  assert.equal(reports.document.getElementById("report-pdf").disabled, true);
+  assert.equal(reports.document.getElementById("report-device").disabled, true);
+  reports.context.exportarCSV();
+  assert.equal(reports.blobs.length, 0);
+  assert.match(reports.alerts.at(-1), /Sem medições na sessão/);
+  for (const env of [generation, economy, panels, reports]) {
+    assert.doesNotMatch(text(env,"energy-source") + text(env,"panels-scope") + text(env,"report-installation") + text(env,"data-source")
+      + text(env,"report-count-label") + text(env,"relatorio-empty"), /Paracambi|Instalação oficial|medições reais/);
+    assert.equal(env.calls.some(call => call.url.endsWith("/api/dados")), false);
+  }
+  assert.equal(reports.calls.some(call => call.url.includes("/api/medicoes")), false);
+  assert.deepEqual(unexpected, []);
+});
+
+test("temperatura do ar da série usa o clima atual da instalação personalizada, ou 25 °C quando ele não está disponível", async () => {
+  const temperature = async (clima, time = "03:00") => {
+    const env = page(new Map(), api([], clima));
+    apply(env,"Canoas",7);
+    env.context.simulateVisit("ceu_limpo", time);
+    await settle();
+    return env.text("m-temp");
+  };
+  const text = value => value.toLocaleString("pt-BR", { minimumFractionDigits:1, maximumFractionDigits:1 });
+  assert.equal(await temperature({ temperatura:31, meteorologia:ready }), text(31));
+  assert.equal(await temperature({ temperatura:-3, meteorologia:ready }), text(-3));
+  // Sem clima, clima atrasado ou sem temperatura numérica: o gerador mantém 25 °C.
+  assert.equal(await temperature(null), text(25));
+  assert.equal(await temperature({ temperatura:31, meteorologia:{ ...ready, stale:true, status:"delayed" } }), text(25));
+  assert.equal(await temperature({ temperatura:null, meteorologia:ready }), text(25));
+  // Com geração, a temperatura do painel parte da base do ar, e não de 25 °C.
+  const noon = Number((await temperature({ temperatura:31, meteorologia:ready }, "12:00")).replace(",", "."));
+  const base = Number((await temperature(null, "12:00")).replace(",", "."));
+  assert.ok(Math.abs(noon - base - 6) < 0.2, noon + " " + base);
+});
+
+test("Relatórios oficiais mostram o nome da instalação no lugar do identificador", async () => {
+  const env = environment({ fetcher:() => response({ data:[], installationId:"00000000-0000-4000-8000-000000000001",
+    installationName:"Paracambi, Rio de Janeiro", timezone }) });
+  env.context.initRelatorios();
+  await settle();
+  assert.equal(env.document.getElementById("report-installation").textContent, "Paracambi, Rio de Janeiro");
+  assert.equal(env.document.getElementById("report-count-label").textContent, "medições reais");
 });
 
 test("sessão corrompida ou sem armazenamento não dispara comandos globais", () => {
@@ -133,4 +372,43 @@ test("manutenções temporárias ficam na aba e não enviam escrita ao servidor"
   assert.equal(el("manut-list").querySelector(".manut-item"),null);
   assert.equal(a.calls.some(call=>call.options.method),false);
   assert.equal(a.values.size,0);
+});
+
+test("leitura simulada da sessão nunca é marcada como antiga; leitura real antiga continua marcada", async () => {
+  const sim = page();
+  sim.context.simulateVisit("ceu_limpo","03:00");
+  await settle();
+  // A última amostra é de 03:00, bem anterior ao relógio real: não é uma leitura recebida.
+  assert.match(sim.text("telemetry-summary"), /^Potência simulada · /);
+  assert.doesNotMatch(sim.text("telemetry-summary"), /leitura antiga/);
+  assert.equal(sim.document.getElementById("data-source").dataset.antiga, "false");
+  assert.doesNotMatch(sim.text("data-source"), /antiga/i);
+  const real = page();
+  real.context.atualizarDashboard({ ...official, potencia:210, timestamp:new Date(Date.now() - 10 * 60000).toISOString() });
+  assert.match(real.text("telemetry-summary"), /^Potência real · 210 W · leitura antiga$/);
+  assert.equal(real.document.getElementById("data-source").dataset.antiga, "true");
+});
+
+test("o cabeçalho mostra o nome da instalação em Geração, Economia, Painéis e Relatórios nos três estados", async () => {
+  const states = {
+    "oficial simulando": { name:"Paracambi", setup:env => env.visit.selectSimulation("ceu_limpo","12:00") },
+    "personalizada simulando": { name:"Canoas", setup:env => { apply(env,"Canoas",7); env.visit.selectSimulation("ceu_limpo","12:00"); } },
+    "personalizada sem simular": { name:"Canoas", setup:env => apply(env,"Canoas",7) },
+  };
+  const screens = { Geração:e => e.context.initEnergia(true), Economia:e => e.context.initEnergia(false),
+    Painéis:e => e.context.initPaineis(), Relatórios:e => e.context.initRelatorios() };
+  for (const [state, { name, setup }] of Object.entries(states)) {
+    const session = new Map(), unexpected = [];
+    setup(page(session));
+    for (const [screen, init] of Object.entries(screens)) {
+      const env = environment({ session, fetcher:api(unexpected) });
+      const shell = env.document.createElement("span");
+      shell.id = "shell-site";
+      shell.textContent = "Instalação solar";
+      env.document.body.appendChild(shell);
+      init(env);
+      await settle();
+      assert.equal(shell.textContent, name, state + " · " + screen);
+    }
+  }
 });

@@ -145,7 +145,9 @@ function exibirOrigem(d) {
     ? " • última leitura: " + new Date(d.timestamp).toLocaleString("pt-BR", { timeZone:d.timezone }) : "";
   const meta = document.getElementById("data-source");
   if (!meta) return;
-  const antiga = Boolean(d.dados_antigos || (d.timestamp && Date.now() - Date.parse(d.timestamp) > 60000));
+  // A amostra simulada da sessão é do horário escolhido, não de uma leitura recebida: nunca é "antiga".
+  const simuladaDaSessao = Boolean(d.temporary && d.origem === "simulated");
+  const antiga = !simuladaDaSessao && Boolean(d.dados_antigos || (d.timestamp && Date.now() - Date.parse(d.timestamp) > 60000));
   const resumo = document.getElementById("telemetry-summary");
   if (resumo) {
     resumo.hidden = !valorNumerico(d.potencia) || d.dados_disponiveis === false;
@@ -162,7 +164,7 @@ function exibirOrigem(d) {
     textoEm("data-source", fonte + " · " + d.simulacao.hora + " · sem gravação");
     return;
   }
-  textoEm("data-source", fonte + (visitor?.current() ? " · Instalação oficial · " + d.instalacao_nome : "") +
+  textoEm("data-source", fonte +
     (d.dados_disponiveis === false ? " • aguardando medições" : horario) +
     (horario && relogio ? " (" + relogio + ")" : "") + (antiga ? " • Leitura antiga" : ""));
 }
@@ -192,14 +194,56 @@ function atualizarDashboard(d) {
     atualizarClimaDash(d.origem === "simulated" ? d.clima_observado : d.clima, d.meteorologia, d.instalacao_nome);
     if (weatherChanged) window.dispatchEvent?.(new Event("ecoflow-weather"));
   }
-  textoEm("alerts-scope", (d.origem === "simulated" ? "Simulação global autorizada" : "Ocorrências da instalação oficial") +
-    " · " + (d.instalacao_nome || ""));
-  atualizarAlertas(Array.isArray(d.alertas) ? d.alertas : []);
   renderMonitor();
 }
 
-// A prévia afeta somente o medidor. O snapshot original continua recebendo
-// telemetria, alertas e clima mesmo durante a simulação da aba.
+// Alertas do Painel: a sessão personalizada não exibe ocorrências da instalação oficial,
+// e a simulação mostra somente o alerta local da série.
+function renderAlertasDashboard() {
+  const active = visitor?.simulation(), site = visitor?.current(), d = snapshotDashboard;
+  if (active) {
+    const resultado = preview?.resultado;
+    const local = resultado?.site || site;
+    textoEm("alerts-scope", "Simulação temporária · " + (local?.installedPowerW ? rotuloSessao(local) : d?.instalacao_nome || ""));
+    atualizarAlertas(resultado ? resultado.serie.summary.alerts : [],
+      resultado ? "Nenhuma ocorrência na série simulada até " + active.hora + "." : preview?.error || "Calculando a série simulada…");
+    return;
+  }
+  if (site) {
+    textoEm("alerts-scope", rotuloSessao(site));
+    atualizarAlertas([], "A sessão temporária não tem dispositivo físico. Ative Simular dia para ver uma demonstração.");
+    return;
+  }
+  if (!d) return;
+  textoEm("alerts-scope", (d.origem === "simulated" ? "Simulação global autorizada" : "Ocorrências da instalação oficial") +
+    " · " + (d.instalacao_nome || ""));
+  atualizarAlertas(Array.isArray(d.alertas) ? d.alertas : []);
+}
+
+// Sessão personalizada sem "Simular dia": sem dispositivo físico, sem leituras oficiais no medidor.
+function renderSessaoSemSimulacao(site) {
+  const layout = document.querySelector(".meter-layout");
+  if (layout) layout.hidden = true;
+  const summary = document.getElementById("telemetry-summary");
+  if (summary) summary.hidden = true;
+  const empty = document.getElementById("meter-empty");
+  if (empty) empty.hidden = false;
+  textoEm("meter-empty-title", "Sem dispositivo físico");
+  textoEm("meter-empty-text", "Ative Simular dia para ver uma demonstração.");
+  textoEm("monitoring-scope", rotuloSessao(site));
+  textoEm("installed-power", formatarValor(site.installedPowerW) + " W");
+  textoEm("data-source", "Instalação personalizada — sessão temporária · sem medições");
+  ["m-pot", "m-temp", "eff-pct"].forEach(id => textoEm(id, "—"));
+  textoEm("v-val", "— V");
+  textoEm("i-val", "— A");
+  textoEm("d-pot", "Sem dispositivo físico");
+  textoEm("d-temp", "Sem medição de temperatura");
+  atualizarComparacao({ timezone:site.timezone });
+  atualizarGauge(null);
+}
+
+// A simulação substitui o medidor pela série da sessão. O snapshot oficial continua
+// recebendo telemetria, alertas e clima, e volta a ser exibido ao encerrar a simulação.
 let preview = null;
 function renderMonitor() {
   const official = snapshotDashboard;
@@ -221,6 +265,13 @@ function renderMonitor() {
       visitor?.scenarios[selected?.cenario] || "Padrão", selected?.hora
     ].filter(Boolean).join(" · "));
   }
+  renderAlertasDashboard();
+  if (site && !active) {
+    renderSessaoSemSimulacao(site);
+    return;
+  }
+  textoEm("meter-empty-title", "Aguardando o ESP32");
+  textoEm("meter-empty-text", "A primeira leitura do dispositivo aparecerá aqui.");
   if (!official && !active) {
     const layout = document.querySelector(".meter-layout");
     if (layout) layout.hidden = true;
@@ -233,24 +284,15 @@ function renderMonitor() {
     textoEm("data-source", "Aguardando dados da instalação oficial.");
     return;
   }
-  if (!official && !site) {
-    textoEm("data-source", "Aguardando a potência oficial para calcular a simulação.");
-    return;
-  }
-  const power = site?.installedPowerW ?? official?.potencia_instalada;
-  if (active && (preview?.power !== power || preview?.cenario !== active.cenario || preview?.hora !== active.hora)) {
-    void calculatePreview(active, power);
-  }
-  const reading = preview?.reading;
-  const d = active ? {
-    temporary: true, origem: "simulated", simulacao: active, potencia_instalada: power,
-    potencia: reading?.powerW, tensao: reading?.voltageV, corrente: reading?.currentA,
-    temperatura_painel: reading?.temperatureC, eficiencia: reading ? Math.round(reading.powerW / power * 100) : null,
-    timezone: site?.timezone || official?.timezone,
-  } : official;
+  if (active && preview?.chave !== chaveSimulacao()) void calcularPrevia();
+  const resultado = active ? preview?.resultado : null;
+  const d = active ? (resultado ? snapshotSimulado(resultado) : {
+    temporary: true, origem: "simulated", simulacao: active, potencia: null, tensao: null, corrente: null, temperatura_painel: null,
+    eficiencia: null, potencia_instalada: site?.installedPowerW ?? official?.potencia_instalada, timezone: site?.timezone || official?.timezone,
+  }) : official;
   if (!d) return;
   textoEm("monitoring-scope", active
-    ? (visitor.scenarios[active.cenario] + " · " + active.hora + " · " + (site?.name || official.instalacao_nome))
+    ? (visitor.scenarios[active.cenario] + " · " + active.hora + " · " + (resultado?.site.name || site?.name || official?.instalacao_nome || ""))
     : (globalActive ? "Simulação global autorizada" : "Instalação oficial") + " · " + (d.instalacao_nome || ""));
   const semLeitura = !valorNumerico(d.potencia);
   const vazio = document.getElementById("meter-empty"), leituras = document.querySelector(".meter-layout");
@@ -277,17 +319,44 @@ function renderMonitor() {
 function atualizarComparacao(d) {
   const forecast = document.getElementById("compare-forecast");
   if (!forecast) return;
+  const active = visitor?.simulation();
+  const temporary = visitor?.current();
+  const mostrar = (pronto, titulo, texto) => {
+    document.getElementById("compare-values").hidden = !pronto;
+    document.getElementById("compare-empty").hidden = pronto;
+    textoEm("compare-empty-title", titulo);
+    textoEm("compare-empty-text", texto);
+  };
+  if (active) {
+    // Previsão horária do Open-Meteo × série simulada, ambas até o horário escolhido.
+    const resultado = preview?.resultado;
+    const pronto = Boolean(resultado) && valorNumerico(resultado.previsaoAteHora);
+    mostrar(pronto, resultado ? "Sem previsão horária" : "Calculando a série simulada",
+      resultado ? "A previsão horária desta instalação não está disponível para comparar." : "O comparativo usa a série simulada da sessão.");
+    textoEm("compare-forecast-label", "Previsão até " + active.hora);
+    textoEm("compare-measured-label", "Simulada até " + active.hora);
+    textoEm("compare-forecast", pronto ? formatarValor(resultado.previsaoAteHora, 2) + " kWh" : "—");
+    textoEm("compare-measured", pronto ? formatarValor(resultado.serie.summary.energyKWh, 2) + " kWh" : "—");
+    textoEm("compare-coverage", pronto ? "Origem: Simulada · " + visitor.scenarios[active.cenario] + " · sem gravação." : "");
+    return;
+  }
+  textoEm("compare-forecast-label", "Previsão do dia");
+  textoEm("compare-measured-label", "Medição acumulada");
+  if (forecast.dataset.dayText) textoEm("compare-forecast", forecast.dataset.dayText);
+  if (temporary) {
+    mostrar(false, "Sem medições na sessão", "Ative Simular dia para comparar a previsão com uma série simulada.");
+    textoEm("compare-measured", "—");
+    textoEm("compare-coverage", "");
+    return;
+  }
   const today = new Date().toLocaleDateString("en-CA", {timeZone:d.timezone || fusoInstalacao});
   const real = d.origem === "real" && valorNumerico(d.energia_hoje) && d.cobertura_segundos?.dia > 0;
-  const temporary = visitor?.current();
-  const simulating = visitor?.simulation() || d.origem === "simulated";
-  const ready = !simulating && !temporary && real && forecast.dataset.available === "true" && forecast.dataset.date === today;
-  document.getElementById("compare-values").hidden = !ready;
-  document.getElementById("compare-empty").hidden = ready;
+  const simulating = d.origem === "simulated";
+  const ready = !simulating && real && forecast.dataset.available === "true" && forecast.dataset.date === today;
+  mostrar(ready, "Aguardando medições", "O comparativo usa energia integrada de leituras reais.");
   textoEm("compare-measured", ready ? formatarValor(d.energia_hoje,2) + " kWh" : "—");
   textoEm("compare-coverage", ready ? "Cobertura medida hoje: " + formatarValor(d.cobertura_segundos.dia / 3600,2) + " h." :
-    simulating ? "Comparação pausada durante a simulação." :
-      temporary ? "Comparativo disponível na instalação oficial. A sessão temporária não possui medições." : real ? "Aguardando previsão do mesmo dia." : "");
+    simulating ? "Comparação pausada durante a simulação." : real ? "Aguardando previsão do mesmo dia." : "");
 }
 
 function climaAntigo(clima) {
@@ -358,7 +427,7 @@ function tocarSomAlerta() {
   } catch(e) {}
 }
 
-function atualizarAlertas(alertas) {
+function atualizarAlertas(alertas, vazio = "As ocorrências registradas aparecerão aqui.") {
   const total = alertas.filter(a => a.tipo === "erro" || a.tipo === "warn").length;
   const temErro = total > 0;
   const urgentes = document.getElementById("urgent-alerts");
@@ -374,14 +443,15 @@ function atualizarAlertas(alertas) {
   if (!alertas.length) {
     const glyph = document.createElement("span");
     glyph.innerHTML = '<svg class="icon empty-alert-icon" aria-hidden="true"><use href="icons.svg#check"/></svg>';
-    el.append(glyph, criarTexto("", "Nenhum alerta ativo", "strong"), criarTexto("metric-delta", "As ocorrências registradas aparecerão aqui."));
+    el.append(glyph, criarTexto("", "Nenhum alerta ativo", "strong"), criarTexto("metric-delta", vazio));
   }
   const prioridade = { erro:0, warn:1, info:2, ok:3 };
   [...alertas].sort((a,b) => (prioridade[a.tipo] ?? 4) - (prioridade[b.tipo] ?? 4)).forEach(a => {
     const item = criarTexto("alert-item", "");
-    const hora = a.timestamp ? new Date(a.timestamp).toLocaleString("pt-BR",{timeZone:snapshotDashboard?.timezone}) : a.hora || "";
+    const hora = a.timestamp ? new Date(a.timestamp).toLocaleString("pt-BR",{timeZone:snapshotDashboard?.timezone || fusoInstalacao}) : a.hora || "";
     const texto = criarTexto("", "");
-    texto.append(criarTexto("alert-msg", (({erro:"Falha",warn:"Atenção",info:"Informação"})[a.tipo] || "Alerta") + " · " + a.msg), criarTexto("alert-time", hora));
+    texto.append(criarTexto("alert-msg", (({erro:"Falha",warn:"Atenção",info:"Informação"})[a.tipo] || "Alerta") + " · " + a.msg),
+      criarTexto("alert-time", (a.origem === "simulated" ? "Simulada · " : "") + hora));
     item.append(criarTexto("alert-dot " + (["ok","warn","erro","info"].includes(a.tipo) ? a.tipo : "info"), ""), texto);
     el.appendChild(item);
   });
@@ -392,9 +462,12 @@ let genChart;
 let consultaHistorico;
 function historicoPeriodo(periodo) {
   if (periodo === "hoje") {
-    return { rows:snapshotDashboard?.historico_hoje || [], note:"" };
+    return { rows:snapshotDashboard?.historico_hoje || [],
+      note:snapshotDashboard?.sessao ? "Sem dispositivo físico na sessão · ative Simular dia para ver uma demonstração." : "" };
   }
   const d = snapshotDashboard;
+  if (d?.temporary && d.origem === "simulated") return { rows:[], note:"A simulação da sessão cobre somente hoje." };
+  if (d?.sessao) return { rows:[], note:"Sem dispositivo físico na sessão." };
   if (!d?.device_id || !d.installation_id || !d.origem) {
     return { rows:[], note:"Agregados deste período ainda não estão disponíveis. Aguardando um dispositivo com medições." };
   }
@@ -527,26 +600,99 @@ function atualizarGauge(pct) {
   }
 }
 
-// Simulação
-async function calculatePreview(selection, power) {
-  // Não repetir o cálculo a cada evento Socket.IO ou consulta de telemetria.
-  const task = { power, ...selection };
-  preview = task;
+// ── Série simulada da sessão ──
+// Somente "Simular dia" do visitante. A série é calculada no navegador a partir da previsão
+// horária que a tela já usa; nada é gravado e as amostras não vão para o armazenamento da sessão.
+const simulacaoSessao = { chave:null, tarefa:null };
+const NOME_SIMULADOR = "Simulador de demonstração";
+function rotuloSessao(site) {
+  return site.name + " · " + (site.installedPowerW / 1000).toLocaleString("pt-BR", { maximumFractionDigits:4 }) + " kWp";
+}
+function chaveSimulacao() {
+  return JSON.stringify([visitor?.current(), visitor?.simulation()]);
+}
+function temperaturaDoDia(previsao, data) {
+  const dia = Array.isArray(previsao) ? previsao.find(item => item?.date_iso === data) : null;
+  return dia && valorNumerico(dia.temp_min) && valorNumerico(dia.temp_max) ? { min:dia.temp_min, max:dia.temp_max } : null;
+}
+// Clima atual da instalação personalizada, se já carregado e ainda vigente; senão o gerador usa 25 °C.
+function temperaturaAtual(clima) {
+  return valorNumerico(clima?.temperatura) && !clima.meteorologia?.stale ? clima.temperatura : null;
+}
+async function montarSerieSimulada(site, ativa) {
+  let solar = null, previsao = null, clima = null, oficial = null;
   try {
-    const reading = await requestJSON("/api/simulacao/previa", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...selection, installedPowerW: power })
-    });
-    if (!reading.temporary || reading.source !== "simulated" ||
-        ![reading.powerW, reading.voltageV, reading.currentA, reading.temperatureC].every(Number.isFinite)) {
-      throw new Error("Prévia inválida");
-    }
-    task.reading = reading;
-  } catch (error) {
-    task.error = error.retryAfter ? `Aguarde ${error.retryAfter} s e reaplique o cenário.`
-      : "Prévia indisponível. Reaplique o cenário para tentar novamente.";
+    if (site) ({ solar, previsao, clima } = await visitor.load());
+    else solar = window.EcoFlowSolar ? await window.EcoFlowSolar.load() : await requestJSON("/api/estimativas");
+  } catch { solar = null; }
+  if (!site) {
+    try { oficial = (await requestJSON("/api/instalacoes")).data?.[0] || null; } catch { oficial = null; }
   }
-  if (preview === task) renderMonitor();
+  const premissas = solar?.assumptions || {};
+  const base = site || oficial || {};
+  const dados = {
+    name: base.name || snapshotDashboard?.instalacao_nome || "Instalação",
+    timezone: base.timezone || solar?.timezone || fusoInstalacao,
+    installedPowerW: base.installedPowerW ?? premissas.installedPowerW,
+    performanceRatio: base.performanceRatio ?? premissas.ratio,
+    latitude: base.latitude ?? premissas.latitude, longitude: base.longitude ?? premissas.longitude,
+    panelCount: base.panelCount ?? null, panelPowerWp: base.panelPowerWp ?? null,
+    tariffPerKwh: base.tariffPerKwh ?? solar?.tariffPerKwh,
+  };
+  const date = new Date().toLocaleDateString("en-CA", { timeZone:dados.timezone });
+  const hourlyForecast = Array.isArray(solar?.hours) ? solar.hours : null;
+  const serie = window.EcoFlowSimulation.buildSimulatedDay({ date, timezone:dados.timezone, installedPowerW:dados.installedPowerW,
+    panelCount:dados.panelCount, panelPowerWp:dados.panelPowerWp, performanceRatio:dados.performanceRatio, scenario:ativa.cenario,
+    time:ativa.hora, hourlyForecast, latitude:dados.latitude, longitude:dados.longitude, airTemperature:temperaturaDoDia(previsao, date),
+    currentAirC:temperaturaAtual(clima) });
+  return { site:dados, cenario:ativa.cenario, hora:ativa.hora, serie,
+    previsaoAteHora: window.EcoFlowSimulation.forecastEnergyUntil({ hourlyForecast, date, timezone:dados.timezone, time:ativa.hora }) };
+}
+function obterSerieSimulada() {
+  const ativa = visitor?.simulation();
+  if (!ativa || !window.EcoFlowSimulation) return Promise.resolve(null);
+  const chave = chaveSimulacao();
+  if (simulacaoSessao.chave !== chave) {
+    simulacaoSessao.chave = chave;
+    simulacaoSessao.tarefa = montarSerieSimulada(visitor.current(), ativa);
+    // Uma falha não fica memorizada: a próxima consulta tenta de novo.
+    simulacaoSessao.tarefa.catch(() => { if (simulacaoSessao.chave === chave) simulacaoSessao.chave = null; });
+  }
+  return simulacaoSessao.tarefa;
+}
+// Formato do snapshot da API para reaproveitar os mesmos componentes, sempre com origem simulada.
+function snapshotSimulado(resultado) {
+  const { serie, site } = resultado;
+  const ultima = serie.samples.at(-1);
+  return {
+    temporary:true, origem:"simulated", simulacao:{ cenario:resultado.cenario, hora:resultado.hora },
+    instalacao_nome:site.name, timezone:site.timezone, installation_id:null, device_id:null, dados_disponiveis:true,
+    potencia_instalada:site.installedPowerW, potencia:ultima.powerW, tensao:ultima.voltageV, corrente:ultima.currentA,
+    temperatura_painel:ultima.temperatureC, timestamp:ultima.timestamp, eficiencia:Math.round(ultima.powerW / site.installedPowerW * 100),
+    energia_hoje:serie.summary.energyKWh, energia_mes:null, cobertura_segundos:{ dia:serie.summary.coverageSeconds, mes:0 },
+    custo_kwh:site.tariffPerKwh, alertas:serie.summary.alerts, historico_alertas:serie.summary.alerts,
+    historico_hoje:serie.samples.map(amostra => ({ timestamp:amostra.timestamp, hora:amostra.time, real:amostra.powerW / 1000, origem:"simulated" })),
+    site,
+  };
+}
+// Sessão personalizada sem simulação: não há dispositivo físico nem medições.
+function snapshotSessao(site) {
+  return { sessao:true, origem:null, instalacao_nome:site.name, timezone:site.timezone, installation_id:null, device_id:null,
+    energia_hoje:null, energia_mes:null, cobertura_segundos:{ dia:0, mes:0 }, custo_kwh:site.tariffPerKwh, historico_hoje:[], site };
+}
+
+async function calcularPrevia() {
+  // Não repetir o cálculo a cada evento Socket.IO ou consulta de telemetria.
+  const tarefa = { chave:chaveSimulacao() };
+  preview = tarefa;
+  try {
+    tarefa.resultado = await obterSerieSimulada();
+    if (!tarefa.resultado?.serie?.samples.length) throw new Error("Série indisponível");
+  } catch {
+    tarefa.resultado = null;
+    tarefa.error = "Simulação indisponível. Reaplique o cenário para tentar novamente.";
+  }
+  if (preview === tarefa) renderMonitor();
 }
 
 function simulateVisit(cenario, hora) {
@@ -741,17 +887,24 @@ function initPaineis() {
   function conectarDispositivos(devices, installationId) {
     const registry = document.getElementById("op-registry");
     const select = document.getElementById("historico-dispositivo");
+    // O simulador global não aparece para o visitante. O simulador local da sessão ("Simular dia")
+    // fica só no seletor do histórico, para o gráfico por dispositivo: nunca em "Dispositivos cadastrados".
+    devices = devices.filter(device => device.source !== "simulated");
+    const cadastrados = devices;
+    if (visitor?.simulation()) devices = [...devices, { id:"sessao-simulada", name:NOME_SIMULADOR, source:"simulated", local:true }];
     registry.replaceChildren();
-    if (!devices.length) registry.textContent = "Nenhum dispositivo cadastrado.";
+    if (!cadastrados.length) registry.textContent = "Nenhum dispositivo cadastrado.";
     devices.forEach(device => {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "inventory-select";
-      card.dataset.deviceId = device.id;
-      card.setAttribute("aria-pressed", "false");
-      card.onclick = () => { select.value = device.id; select.dispatchEvent(new Event("change")); select.focus(); };
-      card.append(criarTexto("", device.name, "strong"), criarTexto("", nomeOrigem(device.source) + (device.active === false ? " · Inativo" : ""), "small"));
-      registry.appendChild(card);
+      if (!device.local) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "inventory-select";
+        card.dataset.deviceId = device.id;
+        card.setAttribute("aria-pressed", "false");
+        card.onclick = () => { select.value = device.id; select.dispatchEvent(new Event("change")); select.focus(); };
+        card.append(criarTexto("", device.name, "strong"), criarTexto("", nomeOrigem(device.source) + (device.active === false ? " · Inativo" : ""), "small"));
+        registry.appendChild(card);
+      }
       const opt = criarTexto("", device.name + " · " + nomeOrigem(device.source), "option");
       opt.value = device.id;
       select.appendChild(opt);
@@ -783,6 +936,18 @@ function initPaineis() {
       };
       mostrar([],device ? "Consultando leituras…" : "Selecione um dispositivo.");
       if (!device) return;
+      if (device.local) {
+        try {
+          const resultado = await obterSerieSimulada();
+          if (atual !== versao) return;
+          if (!resultado) throw new Error("Simulação encerrada");
+          deviceZone = resultado.site.timezone;
+          const rows = resultado.serie.samples.slice(-100).reverse()
+            .map(amostra => ({ measuredAt:amostra.timestamp, powerW:amostra.powerW, source:"simulated" }));
+          mostrar(rows, typeof Chart === "function" ? "" : "Consulte os valores na tabela abaixo.");
+        } catch { if (atual === versao) mostrar([], "Simulação indisponível. Reaplique o cenário no Painel energético."); }
+        return;
+      }
       const to = new Date(), from = new Date(to.getTime() - 7 * 86400000);
       const query = new URLSearchParams({source:device.source, device_id:device.id, limit:"100", from:from.toISOString(), to:to.toISOString()});
       try {
@@ -862,10 +1027,28 @@ function initPaineis() {
     if (carregando) return;
     carregando = true;
     try {
-      const dados = await requestJSON("/api/dados");
-      exibirOrigem(dados);
+      const ativa = visitor?.simulation(), sessao = visitor?.current();
+      let dados;
+      if (ativa) {
+        // Barras por painel lidas do último instante da série simulada da sessão.
+        const resultado = await obterSerieSimulada();
+        if (!resultado) throw new Error("Simulação indisponível");
+        dados = snapshotSimulado(resultado);
+        const ultima = resultado.serie.samples.at(-1), nominal = resultado.site.panelPowerWp;
+        dados.paineis = (ultima.panels || []).map(painel => ({ id:painel.id, device_id:null, origem:"simulated", timestamp:ultima.timestamp,
+          dados_antigos:false, potencia:painel.powerW, eficiencia:valorNumerico(nominal) && nominal > 0 ? Math.round(painel.powerW / nominal * 100) : null,
+          status:painel.status }));
+        textoEm("panels-scope", "Simulação temporária · " + rotuloSessao(resultado.site) + " · Telemetria simulada e manutenção");
+        exibirOrigem(dados);
+      } else if (sessao) {
+        dados = { ...snapshotSessao(sessao), paineis:[], historico_alertas:[] };
+        textoEm("panels-scope", rotuloSessao(sessao) + " · Sem dispositivo físico · Telemetria individual e manutenção");
+        textoEm("data-source", "Instalação personalizada — sessão temporária · sem medições");
+      } else {
+        dados = await requestJSON("/api/dados");
+        exibirOrigem(dados);
+      }
       exibirLocalNoMenu(dados.instalacao_nome);
-      if (visitor?.current()) textoEm("panels-scope", "Instalação oficial · " + dados.instalacao_nome + " · Telemetria individual e manutenção");
       const paineis = Array.isArray(dados.paineis) ? dados.paineis : [];
       const ok = paineis.filter(p => p.status === "ok").length;
       const alerta = paineis.filter(p => p.status === "alerta" || p.status === "erro").length;
@@ -880,18 +1063,19 @@ function initPaineis() {
       textoEm("p-potencia", formatarValor(potencia));
       textoEm("p-eficiencia", formatarValor(eficiencia));
       document.getElementById("bar-eficiencia").style.width = (valorNumerico(eficiencia) ? Math.max(0, Math.min(100, eficiencia)) : 0) + "%";
-      textoEm("status-txt", alerta ? `${alerta} em alerta ou falha` : !ok ? "Sem telemetria individual" : ok === paineis.length ? "Painéis com leituras normais" : "Telemetria parcial de painéis");
+      textoEm("status-txt", alerta ? `${alerta} em alerta ou falha` : sessao && !ativa ? "Sem dispositivo físico na sessão"
+        : !ok ? "Sem telemetria individual" : ok === paineis.length ? (ativa ? "Painéis simulados com leituras normais" : "Painéis com leituras normais") : "Telemetria parcial de painéis");
       temTelemetria = true;
       renderDetalhes(paineis);
       renderGraficos(paineis);
       const historico = document.getElementById("hist-alertas");
       historico.replaceChildren();
       const alertas = Array.isArray(dados.historico_alertas) ? dados.historico_alertas : [];
-      if (!alertas.length) historico.appendChild(criarTexto("metric-delta", "Nenhum alerta registrado."));
+      if (!alertas.length) historico.appendChild(criarTexto("metric-delta", ativa ? "Nenhum alerta na série simulada." : sessao ? "Nenhum alerta registrado na sessão." : "Nenhum alerta registrado."));
       alertas.forEach(alerta => {
         const item = criarTexto("hist-item", "");
         const hora = alerta.timestamp ? new Date(alerta.timestamp).toLocaleString("pt-BR", {timeZone:dados.timezone}) : alerta.hora || "";
-        item.append(criarTexto("hist-msg", alerta.msg), criarTexto("hist-time", hora));
+        item.append(criarTexto("hist-msg", alerta.msg), criarTexto("hist-time", (alerta.origem === "simulated" ? "Simulada · " : "") + hora));
         historico.appendChild(item);
       });
     } catch(e) {
@@ -1506,7 +1690,15 @@ function criarCSVMedicoes(medicoes) {
 function initRelatorios() {
   let medicoes = null;
   let erroMedicoes = false;
-  let todas = [], installationId = null, chartMedicoes;
+  let todas = [], installationId = null, installationName = null, chartMedicoes;
+  // "real" para a instalação oficial; "simulated" para a série da sessão com "Simular dia" ativo;
+  // "sessao" para a instalação personalizada sem simulação (sem dispositivo físico nem medições).
+  let origemRelatorio = "real";
+  const rotulos = () => origemRelatorio === "simulated"
+    ? { plural:"medições simuladas", grafico:"Potência simulada (W)", arquivo:"ecoflow_medicoes_simuladas_ate100" }
+    : origemRelatorio === "sessao"
+      ? { plural:"medições na sessão", grafico:"Potência medida (W)", arquivo:"ecoflow_medicoes_sessao" }
+      : { plural:"medições reais", grafico:"Potência medida (W)", arquivo:"ecoflow_medicoes_reais_ate100" };
   const filtro = document.getElementById("report-device");
   let reportZone="America/Sao_Paulo";
   const formatoData = value => new Date(value).toLocaleString("pt-BR", { timeZone:reportZone });
@@ -1530,7 +1722,7 @@ function initRelatorios() {
     const dispositivos = [...new Set(serie.map(m => m.deviceId))];
     const conjuntos = dispositivos.map((deviceId,index) => {
       return {
-        label:"Potência medida (W) — " + deviceId,
+        label:rotulos().grafico + " — " + deviceId,
         data:serie.map(m => m.deviceId === deviceId ? m.powerW : null),
         pointStyle:["circle","rectRot","triangle","rect"][index % 4], borderColor:["#158965","#4981bd","#af7638","#9562ac"][index % 4],
         backgroundColor:["#158965","#4981bd","#af7638","#9562ac"][index % 4],
@@ -1539,7 +1731,7 @@ function initRelatorios() {
     });
     const timestamps = instantes.map(Date.parse);
     const eixo = eixoAmostras(timestamps, reportZone);
-    const data = { labels:timestamps, datasets:conjuntos.length ? conjuntos : [{ label:"Potência medida (W)", data:[] }] };
+    const data = { labels:timestamps, datasets:conjuntos.length ? conjuntos : [{ label:rotulos().grafico, data:[] }] };
     const hasChart = typeof Chart === "function";
     if (chartMedicoes) {
       chartMedicoes.data = data;
@@ -1555,29 +1747,79 @@ function initRelatorios() {
       });
     }
     textoEm("report-count", String(registros.length));
-    textoEm("report-installation", installationId || serie[0]?.installationId || "—");
+    textoEm("report-installation", installationName || installationId || serie[0]?.installationId || "—");
+    textoEm("report-count-label", rotulos().plural);
     textoEm("report-first", serie.length ? formatoData(serie[0].measuredAt) : "—");
     textoEm("report-last", serie.length ? formatoData(serie[serie.length-1].measuredAt) : "—");
     textoEm("report-zone", reportZone);
     tabelaValores("report-rows", serie.slice().reverse().map(m => [
       formatoData(m.measuredAt), m.deviceId, formatarValor(m.powerW,1), formatarValor(m.voltageV,1),
-      formatarValor(m.currentA,2), formatarValor(m.temperatureC,1), ({server:"Servidor",device:"Dispositivo"})[m.timeBasis] || m.timeBasis || "—"
+      formatarValor(m.currentA,2), formatarValor(m.temperatureC,1), ({server:"Servidor",device:"Dispositivo",session:"Sessão simulada"})[m.timeBasis] || m.timeBasis || "—"
     ]));
     document.getElementById("report-csv").disabled = !serie.length;
     document.getElementById("report-pdf").disabled = !serie.length || !window.jspdf?.jsPDF;
     if (!window.jspdf?.jsPDF) document.getElementById("report-pdf").title = "Biblioteca de PDF indisponível";
-    plotStatus("ready", !serie.length ? "Nenhuma medição real no recorte." : hasChart ? "" : "Gráfico indisponível. Consulte a tabela de medições.");
+    plotStatus("ready", !serie.length ? (origemRelatorio === "sessao" ? "Sem medições na sessão." : "Nenhuma medição real no recorte.") : hasChart ? "" : "Gráfico indisponível. Consulte a tabela de medições.");
+    if (origemRelatorio === "sessao") {
+      textoEm("relatorio-empty", "Sem dispositivo físico na sessão. Ative Simular dia para ver leituras simuladas. Os gráficos e totais permanecem vazios.");
+      return;
+    }
+    if (origemRelatorio === "simulated") {
+      textoEm("relatorio-empty", `${registros.length} medições simuladas da sessão exibidas (as 100 mais recentes até o horário escolhido). Horários em ${reportZone}. Leituras calculadas no navegador, sem gravação. Potência instantânea não é energia acumulada.`);
+      return;
+    }
     textoEm("relatorio-empty", registros.length ? `${registros.length} medições reais de ${dispositivos.length} dispositivo(s) exibidas (limite de 100 registros). Horários em ${reportZone}. Amostras individuais; sem interpolação ou soma entre dispositivos. Potência instantânea não é energia acumulada.`
       : "Nenhuma medição real registrada. Os gráficos e totais permanecem vazios.");
   }
 
+  async function carregarSimulacao() {
+    const resultado = await obterSerieSimulada();
+    if (!resultado) throw new Error("Simulação indisponível");
+    origemRelatorio = "simulated";
+    reportZone = resultado.site.timezone;
+    usarFuso(reportZone);
+    installationId = null;
+    installationName = "Simulação temporária · " + rotuloSessao(resultado.site);
+    exibirLocalNoMenu(resultado.site.name);
+    medicoes = resultado.serie.samples.slice(-100).map((amostra, indice) => ({
+      id:"simulada-" + indice, installationId:null, deviceId:NOME_SIMULADOR, source:"simulated", measuredAt:amostra.timestamp,
+      receivedAt:null, voltageV:amostra.voltageV, currentA:amostra.currentA, powerW:amostra.powerW, temperatureC:amostra.temperatureC,
+      timeBasis:"session", sequence:null,
+    }));
+    todas = medicoes;
+    const opt = criarTexto("", NOME_SIMULADOR, "option");
+    opt.value = NOME_SIMULADOR;
+    filtro.appendChild(opt);
+    filtro.disabled = false;
+    textoEm("data-source", "Simulação temporária — somente nesta sessão · leituras simuladas, sem gravação, com exportação por dispositivo.");
+    renderGraficos(medicoes);
+  }
+
+  // Instalação personalizada sem "Simular dia": nada da instalação oficial é consultado ou exibido.
+  function carregarSessao(site) {
+    origemRelatorio = "sessao";
+    reportZone = site.timezone;
+    usarFuso(reportZone);
+    installationId = null;
+    installationName = rotuloSessao(site);
+    exibirLocalNoMenu(site.name);
+    medicoes = [];
+    todas = medicoes;
+    filtro.disabled = true;
+    textoEm("data-source", "Instalação personalizada — sessão temporária · sem medições");
+    renderGraficos(medicoes);
+  }
+
   async function carregarDados() {
     try {
+      if (visitor?.simulation()) return await carregarSimulacao();
+      if (visitor?.current()) return carregarSessao(visitor.current());
       const body = await requestJSON("/api/medicoes?source=real&limit=100");
       if (!Array.isArray(body.data)) throw new Error("Resposta inválida");
       medicoes = body.data.filter(m => m.source === "real" && (!body.installationId || m.installationId === body.installationId)
         && valorNumerico(m.powerW) && typeof m.measuredAt === "string" && !Number.isNaN(Date.parse(m.measuredAt)));
       exibirLocalNoMenu(body.installationName);
+      installationName = body.installationName || null;
       reportZone=body.timezone || reportZone;
       usarFuso(reportZone);
       todas = medicoes;
@@ -1598,7 +1840,8 @@ function initRelatorios() {
   function podeExportar() {
     if (erroMedicoes) { alert("Não foi possível consultar as medições. Recarregue antes de exportar."); return false; }
     if (medicoes === null) { alert("Aguarde o carregamento das medições."); return false; }
-    if (!medicoes.length) { alert("Nenhuma medição real disponível para exportar."); return false; }
+    if (!medicoes.length) { alert(origemRelatorio === "simulated" ? "Nenhuma medição simulada disponível para exportar."
+      : origemRelatorio === "sessao" ? "Sem medições na sessão. Ative Simular dia para exportar leituras simuladas." : "Nenhuma medição real disponível para exportar."); return false; }
     return true;
   }
 
@@ -1607,7 +1850,7 @@ function initRelatorios() {
     const blob = new Blob(["\uFEFF" + criarCSVMedicoes(medicoes)], { type:"text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = url; link.download = "ecoflow_medicoes_reais_ate100.csv"; link.click();
+    link.href = url; link.download = rotulos().arquivo + ".csv"; link.click();
     URL.revokeObjectURL(url);
   };
 
@@ -1619,11 +1862,11 @@ function initRelatorios() {
     const serie = [...medicoes].sort((a,b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt));
     doc.setFillColor(0,168,102); doc.rect(0,0,210,34,"F");
     doc.setFontSize(20); doc.setTextColor(255,255,255); doc.text("EcoFlow Manager",15,16);
-    doc.setFontSize(10); doc.text("Relatorio de medicoes reais — ate 100 registros",15,26);
+    doc.setFontSize(10); doc.text(origemRelatorio === "simulated" ? "Relatorio de medicoes simuladas da sessao — ate 100 registros, sem gravacao" : "Relatorio de medicoes reais — ate 100 registros",15,26);
     doc.setTextColor(40,40,40); doc.setFontSize(10);
     let y = 44;
     [
-      "Origem: real. Registros nesta exportacao: " + serie.length,
+      "Origem: " + origemRelatorio + ". Registros nesta exportacao: " + serie.length,
       "Gerado em: " + new Date().toISOString(),
       "Inicio: " + serie[0].measuredAt,
       "Fim: " + serie[serie.length - 1].measuredAt,
@@ -1636,25 +1879,46 @@ function initRelatorios() {
       doc.text(medicao.measuredAt + " | " + formatarValor(medicao.powerW, 1) + " W",15,y);
       doc.setFontSize(7);
       doc.text("Dispositivo: " + String(medicao.deviceId || "—"),15,y + 5);
-      doc.text("Instalacao: " + String(medicao.installationId || "—"),15,y + 10);
+      doc.text("Instalacao: " + String(medicao.installationId || installationName || "—"),15,y + 10);
       doc.text("V: " + formatarValor(medicao.voltageV,1) + " | A: " + formatarValor(medicao.currentA,2) + " | Temp.: " + formatarValor(medicao.temperatureC,1),15,y + 15);
       doc.text("Base temporal: " + String(medicao.timeBasis || "nao informada") + " | Recebido: " + String(medicao.receivedAt || "—"),15,y + 20);
       y += 28;
     });
-    doc.save("ecoflow_medicoes_reais_ate100.pdf");
+    doc.save(rotulos().arquivo + ".pdf");
   };
 
   carregarDados();
 }
 
 function renderEnergia(d) {
+  // Na simulação, a série cobre somente hoje: economia e CO₂ usam a energia simulada do dia.
+  const simulada = Boolean(d.temporary && d.origem === "simulated");
+  // Somente em Economia (Geração não tem #impact-title): a simulação mede o dia, não o mês.
+  const titulo = document.getElementById("impact-title");
+  if (titulo) titulo.textContent = simulada ? "Economia hoje (simulada)" : "Impacto no mês";
+  const base = simulada ? d.energia_hoje : d.energia_mes;
   animarNumero(document.getElementById("m-gen"), d.energia_hoje, 2);
   animarNumero(document.getElementById("m-mes"), d.energia_mes, 2);
-  const economia = valorNumerico(d.energia_mes) && valorNumerico(d.custo_kwh) ? d.energia_mes * d.custo_kwh : null;
+  const economia = valorNumerico(base) && valorNumerico(d.custo_kwh) ? base * d.custo_kwh : null;
   animarNumero(document.getElementById("m-eco"), economia, 2);
-  animarNumero(document.getElementById("m-co2"), valorNumerico(d.energia_mes) ? d.energia_mes * 0.475 : null, 1);
+  animarNumero(document.getElementById("m-co2"), valorNumerico(base) ? base * 0.475 : null, 1);
+  if (simulada) {
+    const cobertura = formatarValor(d.cobertura_segundos.dia / 3600, 2) + " h";
+    textoEm("d-gen", "Simulada até " + d.simulacao.hora + " · cobertura: " + cobertura);
+    textoEm("d-mes", "A simulação cobre somente hoje");
+    textoEm("energy-source", "Simulação temporária — somente nesta sessão · " + rotuloSessao(d.site) + " · Origem: Simulada · " +
+      visitor.scenarios[d.simulacao.cenario] + " · " + d.simulacao.hora + " · energia de hoje × tarifa da sessão, sem gravação.");
+    return;
+  }
+  if (d.sessao) {
+    textoEm("d-gen", "Sem medições na sessão");
+    textoEm("d-mes", "Sem medições na sessão");
+    textoEm("energy-source", rotuloSessao(d.site) + " · Sem dispositivo físico · ative Simular dia para ver uma demonstração.");
+    return;
+  }
   textoEm("d-mes", valorNumerico(d.cobertura_segundos?.mes) ? "Cobertura: " + formatarValor(d.cobertura_segundos.mes / 3600, 2) + " h" : "Sem intervalos medidos");
   textoEm("d-gen", valorNumerico(d.energia_hoje) ? "Cobertura: " + formatarValor((d.cobertura_segundos?.dia || 0)/3600,2)+" h" : "Energia ainda não consolidada");
+  // Com uma sessão personalizada, a origem "Medições reais" continua sendo a da instalação oficial.
   textoEm("energy-source", (visitor?.current() ? "Instalação oficial · " + (d.instalacao_nome || "") + " · " : "") +
     "Origem: " + nomeOrigem(d.origem) + " · valores acumulados nos intervalos com cobertura.");
 }
@@ -1671,6 +1935,25 @@ function initEnergia(comHistorico) {
   async function atualizar() {
     const versao = ++revisao;
     const origem = comHistorico ? filtro.value : "real";
+    // "Modo ativo" (Geração) e Economia seguem a sessão do visitante; a escolha explícita
+    // de "Medições reais" continua mostrando a instalação oficial.
+    const sessao = visitor?.current(), ativa = visitor?.simulation();
+    if ((!comHistorico || !origem) && (sessao || ativa)) {
+      try {
+        const resultado = ativa ? await obterSerieSimulada() : null;
+        if (versao !== revisao) return;
+        const d = resultado ? snapshotSimulado(resultado) : sessao ? snapshotSessao(sessao) : null;
+        if (!d) throw new Error("Simulação indisponível");
+        usarFuso(d.timezone);
+        exibirLocalNoMenu(d.instalacao_nome);
+        if (comHistorico) atualizarGeracao(d);
+        else renderEnergia(d);
+      } catch {
+        if (versao !== revisao) return;
+        textoEm("energy-source", "Simulação indisponível. Tentando novamente.");
+      }
+      return;
+    }
     try {
       const d = await requestJSON("/api/dados" + (origem ? "?source=" + origem : ""));
       if (versao !== revisao) return;

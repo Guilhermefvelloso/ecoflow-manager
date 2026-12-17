@@ -4,7 +4,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Testes](https://img.shields.io/badge/Testes-175%20aprovados-2EA44F?style=for-the-badge)
+![Testes](https://img.shields.io/badge/Testes-192%20aprovados-2EA44F?style=for-the-badge)
 
 **Da luz aos dados — inteligência aplicada à energia solar.**
 
@@ -85,11 +85,11 @@ Fonte meteorológica: [Open-Meteo](https://open-meteo.com/), com uso não comerc
 
 | Cenário | Comportamento |
 |---|---|
-| Céu limpo | Curva de demonstração em condição favorável |
-| Dia nublado | Redução da potência simulada |
-| Falha no painel | Redução significativa da potência do cenário agregado |
+| Céu limpo | Curva em sino na janela solar da previsão, com pico próximo da potência nominal × desempenho |
+| Dia nublado | 25% a 45% da curva de céu limpo, com oscilação lenta e quedas abruptas |
+| Falha no painel | Geração normal até cerca das 11h e queda abrupta para cerca de 10%, com alerta simulado |
 
-No Painel energético, **Simular dia** funciona sem senha. A prévia usa a potência da instalação personalizada ou, na ausência dela, a potência oficial recebida da API. **Encerrar simulação** volta ao monitoramento recebido do servidor e mantém a personalização. A prévia não gera medições, alertas oficiais, histórico nem consultas ao Open-Meteo.
+No Painel energético, **Simular dia** funciona sem senha. A prévia usa a potência da instalação personalizada ou, na ausência dela, a potência oficial recebida da API. **Encerrar simulação** volta ao monitoramento recebido do servidor e mantém a personalização. A prévia não grava nada no servidor e não faz consultas extras além das previsões já carregadas pela tela. Ela gera no navegador uma série somente da sessão, com amostras a cada cinco minutos de 00:00 até o horário escolhido, calculada a partir da previsão horária já carregada. A série preenche Monitoramento, Histórico de potência, Energia, Previsto × medido, Alertas, Painéis e Relatórios, sempre identificada como **Simulada**. A mesma configuração, o mesmo cenário e o mesmo horário reproduzem a mesma série após navegação e F5. A sessão guarda apenas o cenário e o horário, nunca as amostras.
 
 Escolha o cenário e um horário antes de iniciar. A janela oferece atalhos às 09h, 12h e 15h. À noite, a geração simulada pode ser zero. O dashboard mostra o cenário e a hora enquanto a simulação está ativa.
 
@@ -124,7 +124,7 @@ A sessão personalizada atualiza as estimativas energéticas e financeiras e ide
 - Cache regional persistente, deduplicação, agendamento centralizado e recuperação de dados após reinício.
 - Logs de diagnóstico sem exposição de valores sensíveis.
 - Migrations versionadas e permissões específicas no PostgreSQL.
-- **175 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
+- **192 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
 - Validação com Playwright das sete telas de gestão e da apresentação em desktop e celular.
 
 A disponibilidade da fonte meteorológica depende de seus limites e da infraestrutura utilizada; o sistema preserva os últimos dados válidos e sinaliza atrasos.

@@ -29,7 +29,7 @@
       <section class="report-panel history-tile" aria-labelledby="history-title">
           <div class="dash-tile-heading">
             <h2 id="history-title">Histórico de potência</h2>
-            <label class="report-filter">Origem<select id="generation-source"><option value="">Modo ativo</option><option value="real">Medições reais</option><option value="simulated">Simulação global</option></select></label>
+            <label class="report-filter">Origem<select id="generation-source"><option value="">Modo ativo</option><option value="real">Medições reais</option></select></label>
             <div class="tabs dash-period" role="group" aria-label="Período do histórico">
               <button class="tab active" aria-pressed="true" onclick="setView('hoje',this)">Hoje</button><button class="tab" aria-pressed="false" onclick="setView('semana',this)">Semana</button><button class="tab" aria-pressed="false" onclick="setView('mes',this)">Mês</button>
             </div>
@@ -48,6 +48,7 @@
   <script src="api-client.js"></script>
   <script src="visitor.js"></script>
   <script src="solar-view.js"></script>
+  <script src="simulation-series.js"></script>
   <script src="app.js"></script>
   <script src="suporte.js"></script>
 </body>

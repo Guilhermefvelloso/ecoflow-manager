@@ -210,6 +210,7 @@
         else element("forecast-issued").removeAttribute("datetime");
         element("compare-forecast").textContent = number(day.energyKWh) + " kWh";
         element("compare-forecast").dataset.date = day.date;
+        element("compare-forecast").dataset.dayText = number(day.energyKWh) + " kWh";
         element("compare-forecast").dataset.available = String(Number.isFinite(day.energyKWh));
         if (snapshotDashboard) atualizarComparacao(snapshotDashboard);
         const orientation = model.tilt == null ? "plano horizontal" : "inclinação "+model.tilt+"°, azimute "+model.azimuth+"°";

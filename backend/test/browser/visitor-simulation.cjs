@@ -102,18 +102,29 @@ async function main() {
       await page.goto(dashboard);
       await page.locator("#dash-city").getByText(new RegExp(city)).waitFor();
       await page.locator("#forecast-total").getByText(/^[0-9]/).waitFor();
-      await page.locator("#data-source").getByText(/Paracambi/).waitFor();
+      // Sem simulação, a sessão personalizada não exibe a telemetria da instalação oficial.
+      await page.locator("#data-source").getByText(/sessão temporária · sem medições/).waitFor();
+      assert.equal(await page.locator("#meter-empty-title").innerText(),"Sem dispositivo físico");
     }
     await Promise.all([load(a.page,"Canoas"),load(b.page,"Recife")]);
-    async function check(page,hour,watts) {
+    // A série depende da previsão horária do fixture: o teste compara determinismo e relações entre cenários.
+    const watts = text => Number(text.replace(/\./g,"").replace(",","."));
+    async function check(page,hour,expected) {
       await page.locator("#simulation-state").getByText(/Simulação temporária — somente nesta sessão/).waitFor();
       assert.ok((await page.locator("#simulation-state").innerText()).includes(hour));
-      await page.locator("#m-pot").getByText(watts,{exact:true}).waitFor();
+      await page.locator("#data-source").getByText(/Simulação temporária — somente nesta sessão · .* · sem gravação/).waitFor();
+      await page.locator("#m-pot").getByText(/^[0-9.]+$/).waitFor();
+      assert.match(await page.locator("#telemetry-summary").getAttribute("title") || "",/Simulação temporária/);
+      const shown = await page.locator("#m-pot").innerText();
+      if (expected !== undefined) assert.equal(shown,expected);
       assert.equal(await page.locator("#sim-auth-dialog").count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.equal(await page.evaluate(()=>/ecoflow\.(simulation|visit|maintenance)|Canoas|Recife/.test(JSON.stringify(localStorage))),false);
+      // A sessão guarda somente cenário e hora, nunca as amostras.
+      assert.deepEqual(Object.keys(await page.evaluate(()=>JSON.parse(sessionStorage.getItem("ecoflow.simulation.v1")))).sort(),["cenario","hora"]);
+      return shown;
     }
-    async function simulate(page,scenario,hour,watts) {
+    async function simulate(page,scenario,hour,expected) {
       await page.locator("#sim-toggle").click();
       const modal = page.locator("#simulation-dialog");
       const box = await modal.boundingBox();
@@ -122,29 +133,39 @@ async function main() {
       await page.locator("#sim-hour").fill(hour);
       await modal.getByText(scenario,{exact:true}).click();
       await page.locator("#simulation-start").click();
-      await check(page,hour,watts);
+      return check(page,hour,expected);
     }
     const count = calls.length;
-    await Promise.all([simulate(a.page,"Ensolarado","12:00","5.600"),simulate(b.page,"Nublado","15:00","495")]);
+    const [sunny, cloudyB] = await Promise.all([simulate(a.page,"Ensolarado","12:00"),simulate(b.page,"Nublado","15:00")]);
+    assert.ok(watts(sunny) > 0 && watts(sunny) <= 5600);
+    assert.ok(watts(cloudyB) > 0 && watts(cloudyB) <= 2800);
     assert.equal(await a.page.locator("html").getAttribute("data-theme"),"light");
     assert.equal(await b.page.locator("html").getAttribute("data-theme"),"dark");
     await screenshot(a.page,"canoas-claro");
     await screenshot(b.page,"recife-escuro");
-    await simulate(a.page,"Falha no painel","12:00","560");
-    await simulate(a.page,"Nublado","09:30","1.111");
-    await simulate(a.page,"Ensolarado","22:13","0");
-    await simulate(a.page,"Ensolarado","12:00","5.600");
-    await check(b.page,"15:00","495");
+    const fault = await simulate(a.page,"Falha no painel","12:00");
+    assert.ok(watts(fault) < watts(sunny) * 0.2);
+    await a.page.locator("#alert-list").getByText(/Falha simulada: queda abrupta de geração às/).waitFor();
+    const cloudy = await simulate(a.page,"Nublado","12:00");
+    assert.ok(watts(cloudy) < watts(sunny) * 0.5 && watts(cloudy) > watts(sunny) * 0.2);
+    // O fixture de irradiância é constante nas 24 h: a janela solar cobre o dia todo e a curva em sino cai à noite sem zerar.
+    const late = await simulate(a.page,"Ensolarado","22:13");
+    assert.ok(watts(late) >= 0 && watts(late) < watts(sunny));
+    await simulate(a.page,"Ensolarado","12:00",sunny);
+    await check(b.page,"15:00",cloudyB);
     assert.equal(calls.length,count);
     assert.equal(runtime.getMode(),"real");
     await Promise.all([a.page.reload(),b.page.reload()]);
-    await Promise.all([check(a.page,"12:00","5.600"),check(b.page,"15:00","495")]);
+    await Promise.all([check(a.page,"12:00",sunny),check(b.page,"15:00",cloudyB)]);
     for (const path of ["geracao","previsao","economia","relatorios","configuracoes","paineis"]) {
       await a.page.goto(origin+"/"+path+".html");
       await a.page.locator(".visit-simulation").getByText(/Ensolarado.*12:00/).waitFor();
       await a.page.locator(".visit-location").getByText(/Canoas/).waitFor();
     }
+    await a.page.goto(origin+"/relatorios.html");
+    await a.page.locator("#report-count-label").getByText("medições simuladas").waitFor();
     const panels = a.page;
+    await panels.goto(origin+"/paineis.html");
     await panels.locator("#manut-desc").fill("Revisão de teste");
     await panels.locator("#manut-submit").click();
     await panels.reload();
@@ -164,25 +185,26 @@ async function main() {
     await a.page.goto(origin+"/apresentacao.html");
     await a.page.getByRole("button",{name:"Montagem"}).click();
     await a.page.goto(dashboard);
-    await check(a.page,"12:00","5.600");
+    await check(a.page,"12:00",sunny);
     await a.page.locator("#sim-stop").click();
     await a.page.locator("#simulation-state").waitFor({state:"hidden"});
     await a.page.reload();
     await a.page.locator(".visit-location").getByText(/Canoas/).waitFor();
     assert.equal(await a.page.evaluate(()=>EcoFlowVisit.simulation()),null);
-    await simulate(a.page,"Nublado","12:00","1.400");
+    await simulate(a.page,"Nublado","12:00",cloudy);
     await a.page.goto(settings);
     await a.page.locator('[name="panelCount"]').fill("5");
     await a.page.getByRole("button",{name:"Aplicar configuração temporária"}).click();
     await a.page.locator("#installation-power").getByText("2,80 kWp").waitFor();
     await a.page.goto(dashboard);
-    await check(a.page,"12:00","700");
+    const half = await check(a.page,"12:00");
+    assert.ok(Math.abs(watts(half) - watts(cloudy) / 2) <= 2);
     await a.page.goto(settings);
     await a.page.locator("#installation-restore").click();
     await a.page.reload();
     await a.page.locator("#installation-power").getByText("2,80 kWp").waitFor();
     assert.deepEqual(await a.page.evaluate(()=>[EcoFlowVisit.current(),EcoFlowVisit.simulation()]),[null,null]);
-    await check(b.page,"15:00","495");
+    await check(b.page,"15:00",cloudyB);
     await b.page.close();
     const fresh = await b.context.newPage();
     fresh.on("pageerror",e=>failures.push(e.message));
@@ -191,9 +213,10 @@ async function main() {
     await fresh.locator("#installed-power").getByText("2.800 W").waitFor();
     await fresh.locator("#model-ratio").getByText(/85/).waitFor();
     assert.deepEqual(await fresh.evaluate(()=>[EcoFlowVisit.current(),EcoFlowVisit.simulation()]),[null,null]);
-    await simulate(fresh,"Ensolarado","12:00","2.800");
+    const officialSunny = await simulate(fresh,"Ensolarado","12:00");
+    assert.ok(watts(officialSunny) > 0 && watts(officialSunny) <= 2800);
     await fresh.reload();
-    await check(fresh,"12:00","2.800");
+    await check(fresh,"12:00",officialSunny);
     await fresh.locator("#sim-stop").click();
     await fresh.locator("#simulation-state").waitFor({state:"hidden"});
     await fresh.getByText("Simulação global · acesso restrito").click();
@@ -207,12 +230,13 @@ async function main() {
     assert.deepEqual(await persisted(),originalRows);
     assert.deepEqual(await official(),before);
     assert.equal(runtime.getMode(),"real");
-    assert.deepEqual([...new Set(writes)].sort(),["/api/estimativas/personalizadas","/api/simulacao/previa"]);
+    // A série é calculada no navegador: o único POST é a estimativa personalizada, somente leitura.
+    assert.deepEqual([...new Set(writes)].sort(),["/api/estimativas/personalizadas"]);
     assert.equal(calls.length,count);
     assert.deepEqual(external,[]);
     assert.deepEqual(failures,[]);
     console.log(JSON.stringify({ok:true,mode:runtime.getMode(),providerCallsBefore:count,providerCallsAfter:calls.length,
-      browserErrors:failures,official:[before.name,before.installedPowerW,before.performanceRatio],previewRequests:writes.filter(s=>s.endsWith("previa")).length}));
+      browserErrors:failures,official:[before.name,before.installedPowerW,before.performanceRatio],simulated:{sunny,cloudy,fault,cloudyB,officialSunny}}));
   } finally {
     if(browser) await browser.close();
     if(runtime) await runtime.close(); else await pool.end();

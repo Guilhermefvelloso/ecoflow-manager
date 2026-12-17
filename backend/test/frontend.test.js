@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../frontend/app.js"), "utf8");
 const visitSource = fs.readFileSync(path.join(__dirname, "../../frontend/visitor.js"), "utf8");
 const clientSource = fs.readFileSync(path.join(__dirname, "../../frontend/api-client.js"), "utf8");
+const seriesSource = fs.readFileSync(path.join(__dirname, "../../frontend/simulation-series.js"), "utf8");
 
 // DOM mínimo: captura os pontos de inserção e o ciclo dos gráficos, sem rede ou dependências.
 class Element {
@@ -118,6 +119,7 @@ function environment({ storage = {}, session = new Map(), fetcher, hostname = "l
   vm.createContext(context);
   vm.runInContext(clientSource, context, { filename:"frontend/api-client.js" });
   vm.runInContext(visitSource, context, { filename:"frontend/visitor.js" });
+  vm.runInContext(seriesSource, context, { filename:"frontend/simulation-series.js" });
   vm.runInContext(source, context, { filename:"frontend/app.js" });
   return { context, document, session, calls, alerts, values, intervals, timers, charts, activeCharts, blobs, pdfs };
 }

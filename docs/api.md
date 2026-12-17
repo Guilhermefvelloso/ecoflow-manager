@@ -29,7 +29,7 @@ O EcoFlow Manager oferece uma API REST e comunicação em tempo real com Socket.
 | GET | `/api/manutencoes` | Consulta de manutenções |
 | POST | `/api/manutencoes` | Registro autenticado de manutenção (`X-Admin-Key`) |
 | PUT / DELETE | `/api/manutencoes/:id` | Edição ou exclusão autenticada de manutenção |
-| POST | `/api/simulacao/previa` | Prévia instantânea pública, sem gravação |
+| POST | `/api/simulacao/previa` | Prévia instantânea pública, sem gravação. O frontend atual não a utiliza |
 | POST | `/api/simular` | Cenário global e horário `HH:mm` obrigatórios na seleção (`X-Simulation-Password`) |
 | POST | `/api/modo-simulado` | Retomada da simulação global (`X-Simulation-Password`) |
 | POST | `/api/encerrar-simulacao` | Encerramento global e retorno ao monitoramento real (`X-Simulation-Password`) |
@@ -49,6 +49,8 @@ O `POST /api/admin/instalacao/sessao` retorna `{ token, expiresInSeconds }`. A A
 ## Simulação por aba e comandos globais
 
 `POST /api/simulacao/previa` aceita somente um objeto JSON com `cenario` (`ceu_limpo`, `nublado` ou `falha_painel`), `hora` (`HH:mm`, de 00:00 a 23:59) e `installedPowerW` (número positivo até 1 bilhão). Retorna `source` igual a `simulated`, `temporary` igual a `true`, `voltageV`, `currentA`, `powerW` e `temperatureC`. Não lê nem grava instalações, medições, clima ou alertas. Não emite eventos. Há um limite independente de 90 prévias por endereço de socket e 360 por instância a cada minuto. Exceder o limite retorna HTTP 429 com `Retry-After`. O encerramento temporário ocorre na aba, sem comando ao servidor.
+
+A rota continua disponível e com o mesmo contrato, mas o frontend atual não a chama. A simulação do visitante (**Simular dia**) é calculada na própria aba por `frontend/simulation-series.js`, a partir da previsão horária já carregada. O servidor não recebe o cenário, o horário nem as amostras, e a sessão guarda somente o cenário e o horário.
 
 As manutenções de demonstração usam somente a sessão do navegador. As rotas de manutenção continuam exclusivas para registros oficiais.
 
