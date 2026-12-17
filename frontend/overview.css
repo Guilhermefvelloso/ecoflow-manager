@@ -56,6 +56,7 @@
 .potential-head h2,.sky-title h2 { color:var(--hero-text); font:700 clamp(1.45rem,2vw,2.2rem)/1.08 var(--title-face); letter-spacing:-.035em; margin:0; }
 .overlook-sub,.sky-provider { margin:3px 0 0; font-size:.8rem; color:var(--hero-muted); }
 #site-name:not(:empty)::before,#dash-city:not(:empty)::before { content:" em "; }
+#telemetry-summary:not([hidden])+#urgent-alerts:not([hidden])::before { content:"·"; display:inline-block; margin-right:.4em; text-decoration:none; }
 .estimate-tag { margin-left:auto; display:inline-flex;align-items:center;gap:5px; padding:5px 9px; background:#062b20e8; border:1px solid #70b97e; border-radius:20px; color:#d0f8d0; font:650 .72rem var(--sans); text-decoration:none; white-space:nowrap; }
 .estimate-tag .icon { width:13px; height:13px; }
 .forecast-total { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 5px; color:var(--mint); font:700 clamp(2.3rem,3.55vw,4.15rem)/1.1 var(--title-face); letter-spacing:-.045em; }

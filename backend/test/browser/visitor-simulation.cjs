@@ -145,7 +145,7 @@ async function main() {
     await screenshot(b.page,"recife-escuro");
     const fault = await simulate(a.page,"Falha no painel","12:00");
     assert.ok(watts(fault) < watts(sunny) * 0.2);
-    await a.page.locator("#alert-list").getByText(/Falha simulada: queda abrupta de geração às/).waitFor();
+    await a.page.locator("#alert-list").getByText(/Falha · Queda abrupta de geração às/).waitFor();
     const cloudy = await simulate(a.page,"Nublado","12:00");
     assert.ok(watts(cloudy) < watts(sunny) * 0.5 && watts(cloudy) > watts(sunny) * 0.2);
     // O fixture de irradiância é constante nas 24 h: a janela solar cobre o dia todo e a curva em sino cai à noite sem zerar.

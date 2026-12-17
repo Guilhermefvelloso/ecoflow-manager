@@ -108,11 +108,11 @@ function environment({ storage = {}, session = new Map(), fetcher, hostname = "l
     Chart:class {
       constructor(canvas, config) {
         if (activeCharts.has(canvas.id)) throw new Error(`Canvas já usado: ${canvas.id}`);
-        this.canvas = canvas; this.data = config.data; this.destroyed = false;
+        this.canvas = canvas; this.data = config.data; this.config = config; this.updates = []; this.destroyed = false;
         activeCharts.set(canvas.id, this); charts.push(this);
       }
       destroy() { this.destroyed = true; activeCharts.delete(this.canvas.id); }
-      update() {}
+      update(modo) { this.updates.push(modo); }
     }
   };
   context.window = context;

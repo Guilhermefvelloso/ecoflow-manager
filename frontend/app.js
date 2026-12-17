@@ -37,7 +37,7 @@ function initDashboard() {
   const dash = document.getElementById("dashboard");
   const retry = document.getElementById("dash-retry");
   const temporary = visitor?.current();
-  retry.addEventListener("click", carregarDados);
+  retry.addEventListener("click", () => comEstadoDeCarregamento(retry, carregarDados));
   const weatherRetry = document.getElementById("dash-weather-retry");
   weatherRetry.onclick = async () => {
     weatherRetry.disabled = true;
@@ -67,6 +67,10 @@ function initDashboard() {
     window.addEventListener("ecoflow-visit-aged", () => carregarClimaTemporario());
   }
   initSimulationDialog(carregarDados);
+  atualizarControlesSimulacao();
+  let redimensionando;
+  window.addEventListener("resize", () => { clearTimeout(redimensionando); redimensionando = setTimeout(reservarAlturaDoCabecalho, 150); });
+  document.fonts?.ready?.then(reservarAlturaDoCabecalho);
   function status(texto, erro = false) {
     dash.dataset.load = erro ? "error" : recebeuDados ? "ready" : "loading";
     retry.hidden = !erro;
@@ -123,6 +127,25 @@ function initDashboard() {
 function valorNumerico(valor) { return typeof valor === "number" && Number.isFinite(valor); }
 function formatarValor(valor, casas = 0) {
   return valorNumerico(valor) ? valor.toLocaleString("pt-BR", { minimumFractionDigits:casas, maximumFractionDigits:casas }) : "—";
+}
+// Botão de nova tentativa: mostra "Tentando…" e fica desabilitado durante a chamada. Se a resposta for mais rápida
+// que 400 ms, o estado de carregamento permanece até lá para o retorno ser visível; depois volta ao texto original.
+async function comEstadoDeCarregamento(botao, acao, texto = "Tentando…") {
+  if (!botao || botao.disabled) return;
+  const original = botao.textContent, inicio = Date.now();
+  botao.disabled = true;
+  botao.textContent = texto;
+  botao.setAttribute("aria-busy", "true");
+  const restaurar = () => {
+    botao.textContent = original;
+    botao.disabled = false;
+    botao.setAttribute("aria-busy", "false");
+  };
+  try { await acao(); }
+  finally {
+    const resto = 400 - (Date.now() - inicio);
+    if (resto > 0) setTimeout(restaurar, resto); else restaurar();
+  }
 }
 function textoEm(id, texto) {
   const elemento = document.getElementById(id);
@@ -245,10 +268,11 @@ function renderSessaoSemSimulacao(site) {
 // A simulação substitui o medidor pela série da sessão. O snapshot oficial continua
 // recebendo telemetria, alertas e clima, e volta a ser exibido ao encerrar a simulação.
 let preview = null;
-function renderMonitor() {
+// Barra de simulação do cabeçalho (indicador, "Encerrar", "Alterar"). Depende só da sessão e do último snapshot,
+// por isso também é aplicada na abertura da página, antes da primeira resposta da API.
+function atualizarControlesSimulacao() {
   const official = snapshotDashboard;
   const active = visitor?.simulation();
-  const site = visitor?.current();
   const globalActive = official?.origem === "simulated";
   const stop = document.getElementById("sim-stop");
   if (stop) stop.hidden = !active;
@@ -265,6 +289,44 @@ function renderMonitor() {
       visitor?.scenarios[selected?.cenario] || "Padrão", selected?.hora
     ].filter(Boolean).join(" · "));
   }
+  const estado = JSON.stringify([Boolean(active), globalActive]);
+  if (estado !== estadoReservaCabecalho) {
+    estadoReservaCabecalho = estado;
+    reservarAlturaDoCabecalho();
+  }
+}
+let estadoReservaCabecalho = null;
+
+// A barra de simulação aumenta o cabeçalho (os controles passam para duas linhas). Para que aparecer ou sumir
+// não desloque o cabeçalho e o conteúdo, o cabeçalho reserva sempre a altura que tem com a barra completa.
+function reservarAlturaDoCabecalho() {
+  const cabecalho = document.querySelector(".board-heading");
+  if (!cabecalho?.getBoundingClientRect || !cabecalho.style) return;
+  const marcadores = { "simulation-state":"Simulação temporária — somente nesta sessão · Falha no painel · 00:00",
+    "telemetry-summary":"Potência simulada · 00.000 W", "urgent-alerts":"0 alertas requerem atenção", "sim-stop":null };
+  const itens = Object.keys(marcadores).map(id => document.getElementById(id)).filter(Boolean);
+  const salvos = itens.map(item => [item.hidden, item.textContent, item.style.visibility]);
+  const rotulo = document.querySelector("#sim-toggle span"), rotuloSalvo = rotulo?.textContent;
+  if (rotulo) rotulo.textContent = "Alterar simulação";
+  cabecalho.style.minHeight = "";
+  itens.forEach(item => {
+    if (item.hidden && marcadores[item.id]) item.textContent = marcadores[item.id];
+    item.hidden = false;
+    item.style.visibility = "hidden";
+  });
+  const altura = cabecalho.getBoundingClientRect().height;
+  if (rotulo) rotulo.textContent = rotuloSalvo;
+  itens.forEach((item, indice) => {
+    [item.hidden, item.textContent, item.style.visibility] = salvos[indice];
+  });
+  if (altura > 0) cabecalho.style.minHeight = Math.ceil(altura) + "px";
+}
+function renderMonitor() {
+  const official = snapshotDashboard;
+  const active = visitor?.simulation();
+  const site = visitor?.current();
+  const globalActive = official?.origem === "simulated";
+  atualizarControlesSimulacao();
   renderAlertasDashboard();
   if (site && !active) {
     renderSessaoSemSimulacao(site);
@@ -376,7 +438,7 @@ function horarioClima(c) {
 
 function atualizarEstadoClimaDash(c, status = c?.meteorologia) {
   const antigo = climaAntigo(c) || status?.stale;
-  textoEm("weather-observation", c ? "Observação: " + horarioClima(c) : "");
+  textoEm("weather-observation", c ? "· Observação: " + horarioClima(c) : "");
   const presentation = window.EcoFlowSolar?.scheduleText(status, visitor?.timezone(fusoInstalacao) ?? fusoInstalacao, "Última atualização", !c);
   textoEm("weather-schedule", presentation?.join(" · ") || (antigo ? "Dados antigos." : ""));
   document.getElementById("dash-weather-retry").hidden = (!c && status?.awaitingCompatible) || (!!c && !antigo);
@@ -427,6 +489,14 @@ function tocarSomAlerta() {
   } catch(e) {}
 }
 
+// O rótulo de severidade ("Falha · ") já vem do tipo; remove-o do começo da mensagem quando ela o repete
+// ("Falha simulada: queda abrupta…" → "Queda abrupta…"), sem tocar em mensagens que apenas começam com a palavra.
+function mensagemSemPrefixo(rotulo, mensagem) {
+  const texto = String(mensagem ?? "").trim();
+  const resto = texto.replace(new RegExp("^" + rotulo + "(?:\\s+simulad[ao])?\\s*[:\\-–—·]\\s*", "i"), "");
+  return resto && resto !== texto ? resto.charAt(0).toLocaleUpperCase("pt-BR") + resto.slice(1) : texto;
+}
+
 function atualizarAlertas(alertas, vazio = "As ocorrências registradas aparecerão aqui.") {
   const total = alertas.filter(a => a.tipo === "erro" || a.tipo === "warn").length;
   const temErro = total > 0;
@@ -450,7 +520,8 @@ function atualizarAlertas(alertas, vazio = "As ocorrências registradas aparecer
     const item = criarTexto("alert-item", "");
     const hora = a.timestamp ? new Date(a.timestamp).toLocaleString("pt-BR",{timeZone:snapshotDashboard?.timezone || fusoInstalacao}) : a.hora || "";
     const texto = criarTexto("", "");
-    texto.append(criarTexto("alert-msg", (({erro:"Falha",warn:"Atenção",info:"Informação"})[a.tipo] || "Alerta") + " · " + a.msg),
+    const rotuloAlerta = ({erro:"Falha",warn:"Atenção",info:"Informação"})[a.tipo] || "Alerta";
+    texto.append(criarTexto("alert-msg", rotuloAlerta + " · " + mensagemSemPrefixo(rotuloAlerta, a.msg)),
       criarTexto("alert-time", (a.origem === "simulated" ? "Simulada · " : "") + hora));
     item.append(criarTexto("alert-dot " + (["ok","warn","erro","info"].includes(a.tipo) ? a.tipo : "info"), ""), texto);
     el.appendChild(item);
@@ -498,15 +569,46 @@ function historicoPeriodo(periodo) {
   return consulta;
 }
 
+// Marcas do eixo de tempo nas horas cheias do fuso informado (06:00, 07:00…), em passo de 1, 2, 3, 4, 6, 12 ou 24 h
+// (ou de dias inteiros em séries longas) para caber em até 5 marcas. Sem hora cheia no intervalo, devolve [].
+function horasCheias(min, max, timezone) {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return [];
+  const formato = new Intl.DateTimeFormat("en-GB", { timeZone:timezone, hourCycle:"h23", hour:"2-digit", minute:"2-digit", second:"2-digit" });
+  const hora = instante => Number(formato.formatToParts(instante).find(parte => parte.type === "hour").value);
+  const inicioDaHora = instante => {
+    const partes = Object.fromEntries(formato.formatToParts(instante).map(parte => [parte.type, parte.value]));
+    return instante - ((Number(partes.minute) * 60 + Number(partes.second)) * 1000 + ((instante % 1000) + 1000) % 1000);
+  };
+  let primeira = inicioDaHora(min);
+  if (primeira < min) primeira += 3600000;
+  const todas = [];
+  for (let instante = primeira; instante <= max && todas.length < 2000; instante += 3600000) todas.push(instante);
+  if (!todas.length) return [];
+  const horas = (max - min) / 3600000;
+  const passo = [1, 2, 3, 4, 6, 12, 24].find(valor => Math.ceil(horas / valor) + 1 <= 5) || 0;
+  if (passo) return todas.filter(instante => hora(instante) % passo === 0);
+  const meiaNoite = todas.filter(instante => hora(instante) === 0);
+  const dias = Math.ceil((horas / 24 + 1) / 5);
+  return meiaNoite.filter((_, indice) => indice % dias === 0);
+}
+
 function eixoAmostras(instantes, timezone) {
   const temporal = instantes.length > 0 && instantes.every(Number.isFinite);
   if (!temporal) return { type:"category", ticks:{maxTicksLimit:6, maxRotation:0} };
   const duracao = instantes[instantes.length - 1] - instantes[0];
-  const formato = new Intl.DateTimeFormat("pt-BR", duracao > 86400000 ?
-    {timeZone:timezone,day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"} :
-    {timeZone:timezone,hour:"2-digit",minute:"2-digit",second:"2-digit", ...(duracao < 4000 ? {fractionalSecondDigits:1} : {})});
-  return { type:"linear", min:instantes[0] - (duracao ? 0 : 1000), max:instantes.at(-1) + (duracao ? 0 : 1000),
-    ticks:{ maxTicksLimit:5, maxRotation:0, callback:value=>formato.format(value) } };
+  const longa = duracao > 86400000;
+  const hora = new Intl.DateTimeFormat("pt-BR", { timeZone:timezone, hour:"2-digit", minute:"2-digit" });
+  const dia = new Intl.DateTimeFormat("pt-BR", { timeZone:timezone, day:"2-digit", month:"2-digit" });
+  // Rótulos sem segundos: "06:00" em séries curtas; "17/12 06:00" (ou só "17/12" à meia-noite) nas longas.
+  const rotulo = value => {
+    const horaCheia = hora.format(value);
+    return !longa ? horaCheia : horaCheia === "00:00" ? dia.format(value) : dia.format(value) + " " + horaCheia;
+  };
+  const min = instantes[0] - (duracao ? 0 : 1000), max = instantes.at(-1) + (duracao ? 0 : 1000);
+  return { type:"linear", min, max, afterBuildTicks:escala => {
+    const marcas = horasCheias(escala.min, escala.max, timezone);
+    if (marcas.length) escala.ticks = marcas.map(value => ({ value }));
+  }, ticks:{ maxTicksLimit:5, maxRotation:0, autoSkip:false, callback:rotulo } };
 }
 
 let limiteHistorico = 25;
@@ -966,11 +1068,13 @@ function initPaineis() {
         scales:{y:{title:{display:true,text:"W"}}}, plugins:{tooltip:{callbacks:{title:items=>new Date(items[0].parsed.x).toLocaleString("pt-BR",{timeZone:deviceZone})}}}}
     });
   }
-  function renderDetalhes(paineis) {
+  const SEM_PLACAS_OFICIAL = "A instalação oficial não tem placas cadastradas. Personalize a instalação para ver a telemetria por painel.";
+  function renderDetalhes(paineis, semPlacas = false) {
     const lista = document.getElementById("paineis-detalhe");
     lista.replaceChildren();
     if (!paineis.length) {
-      lista.appendChild(criarTexto("metric-delta", "Sem telemetria individual de painéis. Uma leitura da instalação não identifica cada painel."));
+      lista.appendChild(criarTexto("metric-delta", semPlacas ? SEM_PLACAS_OFICIAL
+        : "Sem telemetria individual de painéis. Uma leitura da instalação não identifica cada painel."));
       return;
     }
     paineis.forEach(painel => {
@@ -991,13 +1095,13 @@ function initPaineis() {
     });
   }
 
-  function renderGraficos(paineis) {
+  function renderGraficos(paineis, semPlacas = false) {
     const total = paineis.length;
     const estados = ["ok","alerta","erro","sem_dados"].map(status => paineis.filter(p => p.status === status).length);
     const resumo = total ? estados.map((n,i) => n + " " + ["normais","em alerta","com falha","sem dados"][i]).join(" · ") : "";
     textoEm("estados-resumo", resumo);
-    textoEm("estados-empty", total ? "" : "Sem telemetria individual.");
-    textoEm("paineis-empty", paineis.some(p => valorNumerico(p.potencia)) ? "" : "Sem medições individuais para comparar.");
+    textoEm("estados-empty", total ? "" : semPlacas ? "Sem placas cadastradas." : "Sem telemetria individual.");
+    textoEm("paineis-empty", paineis.some(p => valorNumerico(p.potencia)) ? "" : semPlacas ? "Sem placas cadastradas." : "Sem medições individuais para comparar.");
     if (typeof Chart !== "function") {
       if (total) textoEm("paineis-empty", "Consulte os valores na telemetria individual.");
       return;
@@ -1063,11 +1167,13 @@ function initPaineis() {
       textoEm("p-potencia", formatarValor(potencia));
       textoEm("p-eficiencia", formatarValor(eficiencia));
       document.getElementById("bar-eficiencia").style.width = (valorNumerico(eficiencia) ? Math.max(0, Math.min(100, eficiencia)) : 0) + "%";
+      // Simulação na instalação oficial sem placas cadastradas: explica o motivo em vez de "sem telemetria".
+      const semPlacas = Boolean(ativa) && !sessao && !paineis.length;
       textoEm("status-txt", alerta ? `${alerta} em alerta ou falha` : sessao && !ativa ? "Sem dispositivo físico na sessão"
-        : !ok ? "Sem telemetria individual" : ok === paineis.length ? (ativa ? "Painéis simulados com leituras normais" : "Painéis com leituras normais") : "Telemetria parcial de painéis");
+        : semPlacas ? SEM_PLACAS_OFICIAL : !ok ? "Sem telemetria individual" : ok === paineis.length ? (ativa ? "Painéis simulados com leituras normais" : "Painéis com leituras normais") : "Telemetria parcial de painéis");
       temTelemetria = true;
-      renderDetalhes(paineis);
-      renderGraficos(paineis);
+      renderDetalhes(paineis, semPlacas);
+      renderGraficos(paineis, semPlacas);
       const historico = document.getElementById("hist-alertas");
       historico.replaceChildren();
       const alertas = Array.isArray(dados.historico_alertas) ? dados.historico_alertas : [];
@@ -1313,7 +1419,8 @@ function initPrevisao() {
     const trocando = cidade !== cidadeSelecionada || Boolean(temporary && !climaCarregado);
     cidadeSelecionada = cidade;
     document.getElementById("weather-bento").setAttribute("aria-busy","true");
-    document.getElementById("weather-retry").hidden = true;
+    const novaTentativa = document.getElementById("weather-retry");
+    if (!novaTentativa.disabled) novaTentativa.hidden = true;
     if (trocando) {
       climaCarregado = false;
       geracaoHoraChart?.destroy(); impactoChart?.destroy();
@@ -1430,7 +1537,8 @@ function initPrevisao() {
   }
 
   document.getElementById("cidade-instalacao").addEventListener("click", () => carregarDados(null));
-  document.getElementById("weather-retry").addEventListener("click", () => carregarDados(cidadeSelecionada, true));
+  const botaoNovaTentativa = document.getElementById("weather-retry");
+  botaoNovaTentativa.addEventListener("click", () => comEstadoDeCarregamento(botaoNovaTentativa, () => carregarDados(cidadeSelecionada, true)));
 
   function renderClima(c) {
     if (!c) return;
@@ -2001,6 +2109,18 @@ function initEnergia(comHistorico) {
   setInterval(() => { if (!document.hidden) atualizar(); },10000);
 }
 
+// Campos decimais da projeção (type="text"): exibem pt-BR, sem separador de milhar e com poucas casas.
+function campoDecimal(valor, casas) {
+  return valorNumerico(valor) ? valor.toLocaleString("pt-BR", { useGrouping:false, minimumFractionDigits:0, maximumFractionDigits:casas }) : "";
+}
+function lerDecimal(texto) {
+  const bruto = String(texto ?? "").replace(/\s/g, "");
+  if (!bruto) return NaN;
+  const normal = bruto.includes(",") ? bruto.replace(/\./g, "").replace(",", ".")
+    : /^\d{1,3}(\.\d{3})+$/.test(bruto) ? bruto.replace(/\./g, "") : bruto;
+  return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(normal) ? Number(normal) : NaN;
+}
+
 function initEconomia() {
   document.getElementById("report-roi-form").addEventListener("submit", ev => {
     ev.preventDefault();
@@ -2010,10 +2130,10 @@ function initEconomia() {
   const idsTotais = ["r-kwh-total", "r-eco-total", "r-co2", "r-meses", "env-arvores", "env-km", "env-casas"];
   idsTotais.forEach(id => textoEm(id, "—"));
   window.calcularROI = function() {
-    const investimento = Number(document.getElementById("inp-investimento").value);
-    const tarifa = Number(document.getElementById("inp-tarifa").value);
+    const investimento = lerDecimal(document.getElementById("inp-investimento").value);
+    const tarifa = lerDecimal(document.getElementById("inp-tarifa").value);
     const entradaGeracao = document.getElementById("inp-geracao").value;
-    const geracao = Number(entradaGeracao);
+    const geracao = lerDecimal(entradaGeracao);
     const resultado = document.getElementById("roi-resultado");
     resultado.replaceChildren();
     if (![investimento, tarifa, geracao].every(valorNumerico) || investimento <= 0 || tarifa <= 0 || geracao <= 0) {
@@ -2044,11 +2164,18 @@ function initEconomia() {
     nota.textContent = "Gráfico indisponível. Consulte os resultados abaixo.";
     if (typeof Chart !== "function") return;
     const anos = Array.from({ length:16 }, (_,i) => i);
-    if (roiChart) roiChart.destroy();
+    const investido = anos.map(() => investimento), economizado = anos.map(ano => ano * economiaAnual);
+    if (roiChart) {
+      // Recalcular atualiza os valores sem recriar o gráfico, para não reiniciar a animação de entrada.
+      roiChart.data.datasets[0].data = investido;
+      roiChart.data.datasets[1].data = economizado;
+      roiChart.update("none");
+      return;
+    }
     roiChart = new Chart(document.getElementById("roiChart"), {
       type:"line", data:{ labels:anos.map(ano => "Ano " + ano), datasets:[
-        { label:"Investimento informado (R$)", data:anos.map(() => investimento), borderColor:"#FF5757", borderDash:[5,4], pointRadius:0 },
-        { label:"Economia projetada (R$)", data:anos.map(ano => ano * economiaAnual), borderColor:"#00D084", backgroundColor:"rgba(0,208,132,0.08)", fill:true, pointRadius:2 }
+        { label:"Investimento informado (R$)", data:investido, borderColor:"#FF5757", borderDash:[5,4], pointRadius:0 },
+        { label:"Economia projetada (R$)", data:economizado, borderColor:"#00D084", backgroundColor:"rgba(0,208,132,0.08)", fill:true, pointRadius:2 }
       ] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{labels:{color:"#7A8FA0",font:{size:10}}}} }
     });
   };
@@ -2057,8 +2184,8 @@ function initEconomia() {
   const roiForm = document.getElementById("report-roi-form");
   const temporary = visitor?.current();
   if (temporary) {
-    document.getElementById("inp-investimento").value = temporary.investment;
-    document.getElementById("inp-tarifa").value = temporary.tariffPerKwh;
+    document.getElementById("inp-investimento").value = campoDecimal(temporary.investment, 2);
+    document.getElementById("inp-tarifa").value = campoDecimal(temporary.tariffPerKwh, 4);
     textoEm("roi-base", "Consultando a projeção da instalação personalizada.");
   }
   let editouPremissas = false, ultimaProjecao;
@@ -2072,8 +2199,8 @@ function initEconomia() {
     if (editouPremissas || data === ultimaProjecao) return;
     ultimaProjecao = data;
     const generation = Object.hasOwn(data, "monthlyProjectionKWh") ? data.monthlyProjectionKWh : data.monthlyKWh;
-    for (const [id, value] of [["inp-investimento", data.investment], ["inp-tarifa", data.tariffPerKwh], ["inp-geracao", generation]]) {
-      document.getElementById(id).value = valorNumerico(value) ? String(Number(value.toFixed(4))) : "";
+    for (const [id, value, casas] of [["inp-investimento", data.investment, 2], ["inp-tarifa", data.tariffPerKwh, 4], ["inp-geracao", generation, 1]]) {
+      document.getElementById(id).value = campoDecimal(value, casas);
     }
     const reason = temporary && data.stale ? window.EcoFlowSolar.scheduleText(data.meteorologia, data.timezone, undefined, true).join(" · ") : "";
     textoEm("roi-base", temporary ? valorNumerico(generation)

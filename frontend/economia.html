@@ -31,11 +31,11 @@
         <div class="report-scenario-grid">
           <form id="report-roi-form" class="report-form" novalidate>
             <label for="inp-investimento">Investimento inicial <span>R$</span></label>
-            <input id="inp-investimento" type="number" min="0.01" step="any"  required>
+            <input id="inp-investimento" type="text" inputmode="decimal" autocomplete="off" required>
             <label for="inp-tarifa">Tarifa de energia <span>R$/kWh</span></label>
-            <input id="inp-tarifa" type="number" min="0.001" step="any"  required>
+            <input id="inp-tarifa" type="text" inputmode="decimal" autocomplete="off" required>
             <label for="inp-geracao">Geração mensal estimada <span>kWh</span></label>
-            <input id="inp-geracao" type="number" min="0" step="any"  required>
+            <input id="inp-geracao" type="text" inputmode="decimal" autocomplete="off" required>
             <button class="report-btn report-primary" type="submit">Calcular projeção</button>
           </form>
           <div class="report-projection">

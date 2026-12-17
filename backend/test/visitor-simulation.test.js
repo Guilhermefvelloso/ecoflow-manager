@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { environment, flush, response } = require("./frontend.test");
+const { environment, flush, response, weather } = require("./frontend.test");
 const series = require(path.join(__dirname, "../../frontend/simulation-series.js"));
 
 const timezone = "America/Sao_Paulo";
@@ -100,7 +100,9 @@ test("simular na aba calcula a série no navegador, sem credenciais nem prévia 
   await settle();
   const fault = expected("Canoas",10,"falha_painel","12:00");
   assert.equal(a.text("m-pot"), watts(fault.samples.at(-1).powerW));
-  assert.match(a.text("alert-list"), new RegExp("Falha simulada: queda abrupta de geração às " + fault.summary.fault.time));
+  // O rótulo "Falha ·" vem do tipo do alerta; a mensagem não repete o prefixo.
+  assert.match(a.text("alert-list"), new RegExp("Falha · Queda abrupta de geração às " + fault.summary.fault.time));
+  assert.doesNotMatch(a.text("alert-list"), /Falha · Falha/);
   assert.match(a.text("alert-list"), /Simulada ·/);
   assert.equal(b.text("m-pot"), lastPower("Recife",5,"nublado","15:00"));
   assert.equal(b.visit.simulation().hora,"15:00");
@@ -445,4 +447,170 @@ test("sugestões de cidade: sucesso lista, limite e falha avisam, lista vazia in
   const short = await suggestions(() => response({ data:[] }), "ca");
   assert.equal(short.box(), null);
   assert.equal(short.env.calls.some(call => call.url.includes("sugestoes=1")), false);
+});
+
+// ── Acabamento visual e textual ──
+const BRT = (hora, minuto = 0, segundo = 0) => Date.UTC(2026, 11, 17, hora + 3, minuto, segundo);
+function ticksDoEixo(env, instantes) {
+  const eixo = env.context.eixoAmostras(instantes, timezone);
+  const escala = { min:eixo.min, max:eixo.max, ticks:[] };
+  eixo.afterBuildTicks(escala);
+  return { eixo, rotulos:Array.from(escala.ticks, marca => eixo.ticks.callback(marca.value)) };
+}
+
+test("eixo de horário usa horas cheias, sem segundos, em séries curtas e longas", () => {
+  const env = environment();
+  const dia = Array.from({ length:145 }, (_, i) => BRT(0) + i * 300000);
+  assert.deepEqual(ticksDoEixo(env, dia).rotulos, ["00:00", "03:00", "06:00", "09:00", "12:00"]);
+  // Série que começa fora da hora cheia (06:33:20): as marcas continuam nas horas cheias.
+  const quebrada = Array.from({ length:13 }, (_, i) => BRT(6, 33, 20) + i * 300000);
+  assert.deepEqual(ticksDoEixo(env, quebrada).rotulos, ["07:00"]);
+  // Sem hora cheia no intervalo: mantém as marcas do gráfico, mas o rótulo não tem segundos.
+  const curta = ticksDoEixo(env, [BRT(6, 33, 20), BRT(6, 40, 0)]);
+  assert.equal(curta.eixo.ticks.callback(BRT(6, 33, 20)), "06:33");
+  const longa = ticksDoEixo(env, [BRT(0) - 3 * 86400000, BRT(0)]);
+  assert.ok(longa.rotulos.length >= 2 && longa.rotulos.every(rotulo => /^\d\d\/\d\d( \d\d:00)?$/.test(rotulo)), longa.rotulos.join(","));
+  for (const rotulo of [...ticksDoEixo(env, dia).rotulos, ...longa.rotulos]) assert.doesNotMatch(rotulo, /\d:\d\d:\d\d/);
+});
+
+test("gráfico de potência da simulação usa o eixo de horas cheias", async () => {
+  const session = new Map();
+  const setup = page(session);
+  setup.visit.selectSimulation("ceu_limpo", "12:00");
+  const env = environment({ session, fetcher:api() });
+  env.context.initEnergia(true);
+  await settle();
+  const x = env.activeCharts.get("genChart").config.options.scales.x;
+  const escala = { min:BRT(0), max:BRT(12), ticks:[] };
+  x.afterBuildTicks(escala);
+  assert.deepEqual(Array.from(escala.ticks, marca => x.ticks.callback(marca.value)), ["00:00", "03:00", "06:00", "09:00", "12:00"]);
+});
+
+test("mensagemSemPrefixo remove só o prefixo que repete o rótulo de severidade", () => {
+  const { mensagemSemPrefixo } = environment().context;
+  assert.equal(mensagemSemPrefixo("Falha", "Falha simulada: queda abrupta de geração às 11:00"), "Queda abrupta de geração às 11:00");
+  assert.equal(mensagemSemPrefixo("Falha", "Falha: sensor sem resposta"), "Sensor sem resposta");
+  assert.equal(mensagemSemPrefixo("Atenção", "Atenção - temperatura alta"), "Temperatura alta");
+  assert.equal(mensagemSemPrefixo("Falha", "Falha de comunicação com o painel"), "Falha de comunicação com o painel");
+  assert.equal(mensagemSemPrefixo("Falha", "Queda abrupta"), "Queda abrupta");
+});
+
+test("campos da projeção usam pt-BR: formatação com poucas casas e leitura de vírgula e ponto", () => {
+  const { campoDecimal, lerDecimal } = environment().context;
+  assert.equal(campoDecimal(389.4751, 1), "389,5");
+  assert.equal(campoDecimal(0.95, 4), "0,95");
+  assert.equal(campoDecimal(16000, 2), "16000");
+  assert.equal(campoDecimal(1234.5, 1), "1234,5");
+  assert.equal(campoDecimal(null, 1), "");
+  assert.equal(lerDecimal("389,5"), 389.5);
+  assert.equal(lerDecimal("1.234,5"), 1234.5);
+  assert.equal(lerDecimal("1.234"), 1234);
+  assert.equal(lerDecimal("389.5"), 389.5);
+  for (const invalido of ["", "abc", "Infinity", "1,2,3"]) assert.ok(Number.isNaN(lerDecimal(invalido)), invalido);
+  const env = environment({ session:new Map() });
+  env.visit = env.context.EcoFlowVisit;
+  env.visit.apply({ name:"Canoas", panelCount:7, panelPowerWp:560, timezone, ...sites.Canoas, investment:15000.5, tariffPerKwh:0.95, performanceRatio:0.85 }, { installedPowerW:3920 });
+  env.context.initEconomia();
+  assert.equal(env.document.getElementById("inp-investimento").value, "15000,5");
+  assert.equal(env.document.getElementById("inp-tarifa").value, "0,95");
+  env.document.getElementById("inp-geracao").value = "389,5";
+  env.context.calcularROI();
+  assert.match(env.document.getElementById("roi-resultado").textContent, /Economia estimada\/mês/);
+  assert.match(env.document.getElementById("roi-resultado").textContent, /R\$ 370,03/);
+});
+
+test("recalcular a projeção atualiza o gráfico no lugar, sem recriá-lo nem reiniciar a animação", () => {
+  const env = environment();
+  env.context.initEconomia();
+  const entradas = (investimento, tarifa, geracao) => {
+    env.document.getElementById("inp-investimento").value = investimento;
+    env.document.getElementById("inp-tarifa").value = tarifa;
+    env.document.getElementById("inp-geracao").value = geracao;
+    env.context.calcularROI();
+  };
+  entradas("10000", "1", "100");
+  entradas("12000", "1,1", "150");
+  const graficos = env.charts.filter(grafico => grafico.canvas.id === "roiChart");
+  assert.equal(graficos.length, 1);
+  assert.equal(graficos[0].destroyed, false);
+  assert.deepEqual(graficos[0].updates, ["none"]);
+  assert.equal(graficos[0].data.datasets[0].data[0], 12000);
+  assert.equal(graficos[0].data.datasets[1].data[1], 1980);
+});
+
+test("Painéis com simulação na instalação oficial sem placas explica o motivo; com placas mantém os painéis", async () => {
+  const mensagem = "A instalação oficial não tem placas cadastradas. Personalize a instalação para ver a telemetria por painel.";
+  const semPlacas = { ...officialSite, panelCount:null, panelPowerWp:null };
+  const fetcher = site => (url, options) => new URL(url).pathname === "/api/instalacoes" ? response({ data:[site] }) : api()(url, options);
+  const session = new Map();
+  page(session).visit.selectSimulation("ceu_limpo", "12:00");
+  const vazio = environment({ session, fetcher:fetcher(semPlacas) });
+  vazio.context.initPaineis();
+  await settle();
+  assert.equal(vazio.document.getElementById("status-txt").textContent, mensagem);
+  assert.equal(vazio.document.getElementById("paineis-detalhe").textContent, mensagem);
+  assert.doesNotMatch(vazio.document.getElementById("status-txt").textContent, /Sem telemetria individual/);
+  assert.equal(vazio.document.getElementById("estados-empty").textContent, "Sem placas cadastradas.");
+  const comPlacas = environment({ session, fetcher:fetcher(officialSite) });
+  comPlacas.context.initPaineis();
+  await settle();
+  assert.equal(comPlacas.document.getElementById("status-txt").textContent, "Painéis simulados com leituras normais");
+  assert.equal(comPlacas.activeCharts.get("painelBarChart").data.labels.length, 5);
+  assert.notEqual(comPlacas.document.getElementById("paineis-detalhe").textContent, mensagem);
+});
+
+test("Tentar novamente mostra \"Tentando…\", desabilita durante a chamada e volta ao normal", async () => {
+  let liberar, pendente = false;
+  const env = environment({ fetcher:() => pendente ? new Promise(resolver => { liberar = resolver; }) : response({ erro:"Banco indisponível" }, 503) });
+  env.context.initDashboard();
+  await flush();
+  const botao = env.document.getElementById("dash-retry");
+  botao.textContent = "Tentar novamente";
+  assert.equal(botao.hidden, false);
+  pendente = true;
+  const clique = botao.dispatch("click");
+  await flush();
+  assert.equal(botao.textContent, "Tentando…");
+  assert.equal(botao.disabled, true);
+  liberar(await response(official));
+  await clique;
+  await flush();
+  for (const espera of env.timers.values()) if (espera.delay > 0 && espera.delay <= 400) espera.callback();
+  assert.equal(botao.textContent, "Tentar novamente");
+  assert.equal(botao.disabled, false);
+});
+
+test("o botão da previsão continua visível e desabilitado enquanto tenta de novo", async () => {
+  let pendente = false;
+  const env = environment({ fetcher:url => url.includes("/api/buscar-cidade/") ? (pendente ? new Promise(() => {}) : response({}, 502)) : response({}, 502) });
+  env.context.initPrevisao();
+  await flush();
+  const botao = env.document.getElementById("weather-retry");
+  botao.textContent = "Tentar novamente";
+  assert.equal(botao.hidden, false);
+  pendente = true;
+  botao.dispatch("click");
+  await flush();
+  assert.equal(botao.hidden, false, "não pode sumir enquanto tenta");
+  assert.equal(botao.disabled, true);
+  assert.equal(botao.textContent, "Tentando…");
+});
+
+test("a barra de simulação do cabeçalho é montada na abertura, antes da primeira resposta da API", () => {
+  const session = new Map([["ecoflow.simulation.v1", JSON.stringify({ cenario:"falha_painel", hora:"12:00" })]]);
+  const env = environment({ session });
+  env.context.initDashboard();
+  assert.equal(env.document.getElementById("simulation-state").hidden, false);
+  assert.match(env.document.getElementById("simulation-state").textContent, /Simulação temporária.*Falha no painel · 12:00/);
+  assert.equal(env.document.getElementById("sim-stop").hidden, false);
+});
+
+test("textos compostos têm separador: observação do clima e contagem de amostras", () => {
+  const env = environment();
+  const previsao = weather();
+  env.context.atualizarEstadoClimaDash(previsao.clima, previsao.meteorologia);
+  assert.match(env.document.getElementById("weather-observation").textContent, /^· Observação: /);
+  const fs = require("node:fs");
+  assert.match(fs.readFileSync(path.join(__dirname, "../../frontend/geracao.html"), "utf8"), /Amostras do período: <span id="history-count">/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../../frontend/overview.css"), "utf8"), /#telemetry-summary:not\(\[hidden\]\)\+#urgent-alerts:not\(\[hidden\]\)::before/);
 });
