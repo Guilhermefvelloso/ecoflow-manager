@@ -240,13 +240,8 @@ function createWeatherClient({ requestJson: fetchJson = requestJson, logger, rep
         throw new WeatherServiceError(502, "backoff_read_failed", undefined, 30);
       }
     }
-    let deadline = state.retryAt;
-    if (publicRequest && repository) {
-      const other = host === "api.open-meteo.com" ? "geocoding-api.open-meteo.com" : "api.open-meteo.com";
-      const saved = await repository.loadWeatherBackoff(other);
-      deadline = Math.max(deadline, hosts.get(other)?.retryAt || 0, Date.parse(saved?.retryAt) || 0);
-    }
-    const remaining = Math.ceil((deadline - Date.now()) / 1000);
+    // Cada host respeita somente a própria espera: a previsão em 429 não bloqueia a busca de cidades, nem o inverso.
+    const remaining = Math.ceil((state.retryAt - Date.now()) / 1000);
     if (remaining > 0) {
       await diagnostic(operation, reason, "provider_backoff", query, { retryAfter: remaining });
       throw new WeatherServiceError(502, "backoff", undefined, remaining);

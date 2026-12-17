@@ -412,3 +412,37 @@ test("o cabeçalho mostra o nome da instalação em Geração, Economia, Painéi
     }
   }
 });
+
+async function suggestions(fetcher, term = "canoas") {
+  const env = environment({ fetcher:(url, options) => url.includes("sugestoes=1") ? fetcher(url) : api()(url, options) });
+  env.context.initPrevisao();
+  await settle();
+  const input = env.document.getElementById("input-cidade");
+  input.value = term;
+  await input.dispatch("input");
+  env.timers.values().next().value?.callback();
+  await settle();
+  return { env, input, box:() => env.document.getElementById("sugestoes-lista") };
+}
+
+test("sugestões de cidade: sucesso lista, limite e falha avisam, lista vazia informa, e o aviso some ao digitar", async () => {
+  const ok = await suggestions(() => response({ data:[{ cidade:"Canoas, Rio Grande do Sul", country:"Brasil", lat:-29.9, lon:-51.2 }] }));
+  assert.equal(ok.box().querySelectorAll(".sugestao-item").length, 1);
+  assert.equal(ok.box().querySelector(".sugestao-aviso"), null);
+  const limited = await suggestions(() => response({}, 429));
+  assert.equal(limited.box().querySelector(".sugestao-aviso").textContent, "A busca está temporariamente limitada. Aguarde e tente novamente.");
+  assert.equal(limited.box().querySelector(".sugestao-item"), null);
+  limited.input.value = "canoa";
+  await limited.input.dispatch("input");
+  assert.equal(limited.box(), null);
+  const down = await suggestions(() => response({}, 500));
+  assert.equal(down.box().querySelector(".sugestao-aviso").textContent, "Busca indisponível. Tente novamente.");
+  for (const empty of [() => response({ data:[] }), () => response({}, 404)]) {
+    const none = await suggestions(empty);
+    assert.equal(none.box().querySelector(".sugestao-aviso").textContent, "Nenhuma cidade encontrada.");
+  }
+  // Menos de 3 letras não consulta a busca e não mostra aviso.
+  const short = await suggestions(() => response({ data:[] }), "ca");
+  assert.equal(short.box(), null);
+  assert.equal(short.env.calls.some(call => call.url.includes("sugestoes=1")), false);
+});

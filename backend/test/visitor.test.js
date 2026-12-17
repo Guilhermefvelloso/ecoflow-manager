@@ -198,7 +198,7 @@ test("fila atende o lote oficial antes das consultas públicas pendentes e mant�
   assert.equal(calls.length,5);
 });
 
-test("429 recebido por consulta pública bloqueia forecast e geocodificação até Retry-After", async t => {
+test("429 da previsão bloqueia só a previsão: a busca de cidades continua chamando o provedor", async t => {
   const repository = createMemoryRepository();
   const start = Date.now();
   t.mock.timers.enable({apis:["Date"],now:start});
@@ -214,12 +214,40 @@ test("429 recebido por consulta pública bloqueia forecast e geocodificação at
   const client = createWeatherClient({repository});
   const reason = {reason:"public_visit"};
   await assert.rejects(client.getCurrent(local(-29),reason), {upstreamStatus:429,retryAfter:75});
+  assert.ok((await repository.loadWeatherBackoff("api.open-meteo.com")).retryAt);
+  assert.equal(await repository.loadWeatherBackoff("geocoding-api.open-meteo.com"), null);
   const restarted = createWeatherClient({repository, requestJson:async url => {sent++;return visitorWeatherPayload(url);}});
-  await assert.rejects(restarted.findCities("Canoas",5,{reason:"public_search"}), {category:"backoff",retryAfter:75});
-  await assert.rejects(restarted.getCurrent(local(-28),reason), {category:"backoff",retryAfter:75});
-  assert.equal(sent,1);
-  t.mock.timers.tick(75001);
+  // Com a previsão em espera, a busca consulta o provedor normalmente.
   assert.equal((await restarted.findCities("Canoas",5,{reason:"public_search"})).length,1);
+  assert.equal(sent,2);
+  // A previsão continua respeitando a própria espera.
+  await assert.rejects(restarted.getCurrent(local(-28),reason), {category:"backoff",retryAfter:75});
+  assert.equal(sent,2);
+  t.mock.timers.tick(75001);
+  await restarted.getCurrent(local(-28),reason);
+  assert.equal(sent,3);
+});
+
+test("429 da busca de cidades grava só a espera do geocoding e deixa a previsão livre", async t => {
+  const repository = createMemoryRepository();
+  t.mock.timers.enable({apis:["Date"],now:Date.now()});
+  let sent = 0;
+  t.mock.method(https,"get", (_, respond) => {
+    sent++;
+    const request = Object.assign(new EventEmitter(),{destroy(){}});
+    queueMicrotask(() => respond(Object.assign(new EventEmitter(),{
+      statusCode:429, headers:{"retry-after":"60"}, resume(){},
+    })));
+    return request;
+  });
+  const client = createWeatherClient({repository});
+  await assert.rejects(client.findCities("Canoas",5,{reason:"public_search"}), {upstreamStatus:429,retryAfter:60});
+  assert.ok((await repository.loadWeatherBackoff("geocoding-api.open-meteo.com")).retryAt);
+  assert.equal(await repository.loadWeatherBackoff("api.open-meteo.com"), null);
+  const restarted = createWeatherClient({repository, requestJson:async url => {sent++;return visitorWeatherPayload(url);}});
+  await restarted.getCurrent(local(-28),{reason:"public_visit"});
+  assert.equal(sent,2);
+  await assert.rejects(restarted.findCities("Canoas",5,{reason:"public_search"}), {category:"backoff",retryAfter:60});
   assert.equal(sent,2);
 });
 

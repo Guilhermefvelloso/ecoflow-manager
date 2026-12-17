@@ -1582,7 +1582,8 @@ let versaoSugestoes = 0;
 document.getElementById("input-cidade").addEventListener("input", function() {
   fecharSugestoes();
   const termo = this.value.trim();
-  if (termo.length < 2) { fecharSugestoes(); return; }
+  // O backend recusa termos com menos de 3 letras.
+  if (termo.length < 3) { fecharSugestoes(); return; }
 
   timeoutBusca = setTimeout(() => buscarSugestoes(termo), 400);
 });
@@ -1610,26 +1611,30 @@ async function buscarSugestoes(termo) {
   try {
     const { data } = await requestJSON("/api/buscar-cidade/" + encodeURIComponent(termo) + "?sugestoes=1");
     if (versao !== versaoSugestoes || document.getElementById("input-cidade").value.trim() !== termo) return;
-    if (!data?.length) { fecharSugestoes(); return; }
+    if (!data?.length) { mostrarAvisoBusca("Nenhuma cidade encontrada."); return; }
     mostrarSugestoes(data);
-  } catch(e) { if (versao === versaoSugestoes) fecharSugestoes(); }
+  } catch(e) {
+    if (versao !== versaoSugestoes) return;
+    // Mesmos textos de "Minha instalação"; 404 é a busca sem resultados.
+    mostrarAvisoBusca(e.status === 404 ? "Nenhuma cidade encontrada."
+      : e.status === 429 || e.retryAfter ? "A busca está temporariamente limitada. Aguarde e tente novamente."
+      : "Busca indisponível. Tente novamente.");
+  }
+}
+
+// Aviso curto abaixo do campo, no mesmo contêiner das sugestões: some ao digitar de novo ou ao escolher uma cidade.
+function mostrarAvisoBusca(mensagem) {
+  const lista = obterListaSugestoes();
+  const aviso = document.createElement("div");
+  aviso.className = "sugestao-aviso";
+  aviso.setAttribute("role", "status");
+  aviso.style.cssText = "padding:10px 14px;font-size:13px;color:var(--text2);background:var(--bg2)";
+  aviso.textContent = mensagem;
+  lista.replaceChildren(aviso);
 }
 
 function mostrarSugestoes(resultados) {
-  let lista = document.getElementById("sugestoes-lista");
-  if (!lista) {
-    lista = document.createElement("div");
-    lista.id = "sugestoes-lista";
-    lista.style.cssText = `
-      position:absolute; top:100%; left:0; right:0;
-      background:var(--bg2); border:1px solid var(--border);
-      border-radius:10px; margin-top:4px; z-index:500;
-      box-shadow:var(--shadow); overflow:hidden;
-    `;
-    document.getElementById("input-cidade").parentElement.style.position = "relative";
-    document.getElementById("input-cidade").parentElement.appendChild(lista);
-  }
-
+  const lista = obterListaSugestoes();
   lista.replaceChildren();
   resultados.forEach(r => {
     const item = document.createElement("button");
@@ -1644,6 +1649,23 @@ function mostrarSugestoes(resultados) {
     });
     lista.appendChild(item);
   });
+}
+
+function obterListaSugestoes() {
+  let lista = document.getElementById("sugestoes-lista");
+  if (!lista) {
+    lista = document.createElement("div");
+    lista.id = "sugestoes-lista";
+    lista.style.cssText = `
+      position:absolute; top:100%; left:0; right:0;
+      background:var(--bg2); border:1px solid var(--border);
+      border-radius:10px; margin-top:4px; z-index:500;
+      box-shadow:var(--shadow); overflow:hidden;
+    `;
+    document.getElementById("input-cidade").parentElement.style.position = "relative";
+    document.getElementById("input-cidade").parentElement.appendChild(lista);
+  }
+  return lista;
 }
 
 function fecharSugestoes() {
