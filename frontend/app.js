@@ -68,9 +68,6 @@ function initDashboard() {
   }
   initSimulationDialog(carregarDados);
   atualizarControlesSimulacao();
-  let redimensionando;
-  window.addEventListener("resize", () => { clearTimeout(redimensionando); redimensionando = setTimeout(reservarAlturaDoCabecalho, 150); });
-  document.fonts?.ready?.then(reservarAlturaDoCabecalho);
   function status(texto, erro = false) {
     dash.dataset.load = erro ? "error" : recebeuDados ? "ready" : "loading";
     retry.hidden = !erro;
@@ -289,37 +286,6 @@ function atualizarControlesSimulacao() {
       visitor?.scenarios[selected?.cenario] || "Padrão", selected?.hora
     ].filter(Boolean).join(" · "));
   }
-  const estado = JSON.stringify([Boolean(active), globalActive]);
-  if (estado !== estadoReservaCabecalho) {
-    estadoReservaCabecalho = estado;
-    reservarAlturaDoCabecalho();
-  }
-}
-let estadoReservaCabecalho = null;
-
-// A barra de simulação aumenta o cabeçalho (os controles passam para duas linhas). Para que aparecer ou sumir
-// não desloque o cabeçalho e o conteúdo, o cabeçalho reserva sempre a altura que tem com a barra completa.
-function reservarAlturaDoCabecalho() {
-  const cabecalho = document.querySelector(".board-heading");
-  if (!cabecalho?.getBoundingClientRect || !cabecalho.style) return;
-  const marcadores = { "simulation-state":"Simulação temporária — somente nesta sessão · Falha no painel · 00:00",
-    "telemetry-summary":"Potência simulada · 00.000 W", "urgent-alerts":"0 alertas requerem atenção", "sim-stop":null };
-  const itens = Object.keys(marcadores).map(id => document.getElementById(id)).filter(Boolean);
-  const salvos = itens.map(item => [item.hidden, item.textContent, item.style.visibility]);
-  const rotulo = document.querySelector("#sim-toggle span"), rotuloSalvo = rotulo?.textContent;
-  if (rotulo) rotulo.textContent = "Alterar simulação";
-  cabecalho.style.minHeight = "";
-  itens.forEach(item => {
-    if (item.hidden && marcadores[item.id]) item.textContent = marcadores[item.id];
-    item.hidden = false;
-    item.style.visibility = "hidden";
-  });
-  const altura = cabecalho.getBoundingClientRect().height;
-  if (rotulo) rotulo.textContent = rotuloSalvo;
-  itens.forEach((item, indice) => {
-    [item.hidden, item.textContent, item.style.visibility] = salvos[indice];
-  });
-  if (altura > 0) cabecalho.style.minHeight = Math.ceil(altura) + "px";
 }
 function renderMonitor() {
   const official = snapshotDashboard;

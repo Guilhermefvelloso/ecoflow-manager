@@ -605,6 +605,22 @@ test("a barra de simulação do cabeçalho é montada na abertura, antes da prim
   assert.equal(env.document.getElementById("sim-stop").hidden, false);
 });
 
+test("o cabeçalho não reserva altura: sem simulação e com simulação não recebe minHeight", () => {
+  for (const session of [new Map(), new Map([["ecoflow.simulation.v1", JSON.stringify({ cenario:"falha_painel", hora:"12:00" })]])]) {
+    const env = environment({ session });
+    const escritas = [];
+    const cabecalho = { style: new Proxy({}, { set(alvo, chave, valor) { escritas.push(chave); alvo[chave] = valor; return true; } }),
+      getBoundingClientRect() { escritas.push("medido"); return { height: 123 }; } };
+    const original = env.document.querySelector.bind(env.document);
+    env.document.querySelector = seletor => seletor === ".board-heading" ? cabecalho : original(seletor);
+    env.context.initDashboard();
+    env.context.atualizarControlesSimulacao();
+    assert.equal(typeof env.context.reservarAlturaDoCabecalho, "undefined");
+    assert.deepEqual(escritas, []);
+    assert.equal(cabecalho.style.minHeight, undefined);
+  }
+});
+
 test("textos compostos têm separador: observação do clima e contagem de amostras", () => {
   const env = environment();
   const previsao = weather();

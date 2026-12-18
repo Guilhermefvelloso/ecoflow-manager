@@ -23,8 +23,12 @@ function visitorWeatherPayload(raw) {
     cloud_cover_mean: Array(8).fill(0), precipitation_sum: Array(8).fill(0),
   } };
   const variable = params.get("hourly");
-  return { hourly: { time: Array.from({ length: 240 }, (_, i) => (midnight + (i + 1) * HOUR) / 1000),
-    [variable]: Array(240).fill(lat < -28 ? 250 : 500) }, hourly_units: { [variable]: "W/m²" } };
+  // Como o Open-Meteo, a série horária começa past_days dias antes da meia-noite do fuso pedido (GMT nas séries solares).
+  // Sem isso a série começava na meia-noite UTC de hoje e deixava o dia local incompleto à noite, quando o UTC já virou.
+  const past = Number(params.get("past_days") ?? 0), future = Number(params.get("forecast_days") ?? 0);
+  const count = past || future ? (past + future) * 24 : 240, start = midnight - past * DAY;
+  return { hourly: { time: Array.from({ length: count }, (_, i) => (start + (i + 1) * HOUR) / 1000),
+    [variable]: Array(count).fill(lat < -28 ? 250 : 500) }, hourly_units: { [variable]: "W/m²" } };
 }
 
 module.exports = { visitorWeatherPayload };
