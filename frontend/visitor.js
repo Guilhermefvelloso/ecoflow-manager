@@ -1,6 +1,9 @@
 (() => {
   const key = "ecoflow.visit.v1";
   const simulationKey = "ecoflow.simulation.v1";
+  // Último resultado bom da projeção, por configuração. Só nesta aba (sessionStorage) e só o que já veio da API.
+  const lastKey = "ecoflow.visit.last.v1";
+  const lastLimit = 3;
   const scenarios = Object.freeze({ ceu_limpo: "Ensolarado", nublado: "Nublado", falha_painel: "Falha no painel" });
   const validTime = value => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
   let promise, result, lastError, ageTimer, retryUntil = 0, requestedKey;
@@ -93,13 +96,68 @@
   function restore() {
     sessionStorage.removeItem(simulationKey);
     sessionStorage.removeItem(key);
+    sessionStorage.removeItem(lastKey);
     reset();
+  }
+
+  // Chave curta derivada da configuração (coordenadas, fuso, composição e premissas), sem repeti-la no armazenamento.
+  function fingerprint(input) {
+    let h = 0x811c9dc5;
+    for (const char of JSON.stringify(input)) { h ^= char.charCodeAt(0); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(36);
+  }
+
+  function lastResults() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(lastKey));
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch { return {}; }
+  }
+
+  function remember(id, value) {
+    if (!value?.clima || !value.solar) return;
+    try {
+      const saved = lastResults();
+      delete saved[id];
+      saved[id] = value;
+      for (const old of Object.keys(saved).slice(0, -lastLimit)) delete saved[old];
+      sessionStorage.setItem(lastKey, JSON.stringify(saved));
+    } catch { /* Sem espaço na sessão: segue sem guardar. */ }
+  }
+
+  // A observação do clima orienta o rótulo "Dados de HH:MM" quando o dado envelhece.
+  function withObservation(value) {
+    const observedAt = value?.clima?.observedAt;
+    if (!observedAt || !value.meteorologia || value.meteorologia.observedAt) return value;
+    const climate = { ...value.meteorologia, observedAt };
+    return { ...value, meteorologia: climate, clima: { ...value.clima, meteorologia: climate } };
+  }
+
+  // O servidor não respondeu: devolve o último resultado bom desta configuração, marcado como antigo.
+  function outdated(previous, error) {
+    const limited = error?.status === 502 && Number.isFinite(error.retryAfter) && error.retryAfter > 0;
+    const retryAt = Number.isFinite(error?.retryAfter) && error.retryAfter > 0 ? new Date(Date.now() + error.retryAfter * 1000).toISOString() : null;
+    const mark = status => ({ ...status, stale: true, validUntil: null, retryAt, status: limited ? "rate_limited" : "failed" });
+    const value = withObservation(previous);
+    const climate = mark(value.meteorologia), solar = mark(value.solar.meteorologia);
+    return { ...value, meteorologia: climate, previsao_meteorologia: mark(value.previsao_meteorologia), servedFromSession: true,
+      clima: value.clima && { ...value.clima, meteorologia: climate },
+      solar: { ...value.solar, meteorologia: solar, stale: true, current: null, monthlyProjectionKWh: null, projectionBasisDays: null } };
   }
 
   function project(settings) {
     const { installedPowerW, ...input } = settings;
+    const id = fingerprint(input);
     return window.EcoFlowAPI.requestJSON("/api/estimativas/personalizadas", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), timeoutMs: 90000,
+    }).then(value => {
+      const normalized = withObservation(value);
+      remember(id, normalized);
+      return normalized;
+    }, error => {
+      const previous = lastResults()[id];
+      if (!previous?.solar?.meteorologia || !previous.meteorologia || !previous.previsao_meteorologia) throw error;
+      return outdated(previous, error);
     });
   }
 
@@ -118,6 +176,8 @@
         lastError = undefined;
         retryUntil = Math.max(0, ...[value.meteorologia, value.previsao_meteorologia, value.solar.meteorologia]
           .filter(status => status.stale).map(status => Date.parse(status.retryAt) || 0));
+        // Sem prazo do servidor, espera um pouco antes de insistir depois de servir o resultado guardado.
+        if (value.servedFromSession) retryUntil = Math.max(retryUntil, Date.now() + 5000);
         ageWeather();
       }
       return value;

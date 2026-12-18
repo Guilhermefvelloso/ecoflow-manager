@@ -29,6 +29,8 @@
   let official, saved, baseline, dirty = false, busy = false, conflict = false;
   let adminSession, adminTimer;
   let saveNotice = false, searchTimer, lookup, searchBackoff = 0, cityTimezoneMissing = false;
+  // Coordenadas que não foram digitadas à mão: da cidade escolhida (como o provedor devolve) ou da instalação carregada.
+  let trustedCoordinates = null;
   const cityCache = new Map();
   const number = field => field.value === "" ? null : field.valueAsNumber;
   const warnBeforeLeaving = event => { event.preventDefault(); event.returnValue = ""; };
@@ -39,6 +41,11 @@
     input.panelPowerWp = fields.powerOption.value === "custom" ? number(fields.panelPowerWp) : numberFromOption();
     input.performanceRatio = (number(fields.performanceRatio) ?? 85) / 100;
     return input;
+  }
+
+  // Antes de sair do navegador, coordenadas digitadas à mão ficam com 3 casas decimais (cerca de 100 m).
+  function visitorValues() {
+    return { ...values(), ...window.EcoFlowOpenMeteo.manualCoordinates(values(), trustedCoordinates) };
   }
 
   function numberFromOption() {
@@ -152,6 +159,7 @@
     cityTimezoneMissing = false;
     clearSearch();
     for (const key of [...named, ...numbers]) fields[key].value = site[key] ?? "";
+    trustedCoordinates = { latitude: site.latitude, longitude: site.longitude };
     fields.powerOption.value = site.panelPowerWp == null ? ""
       : nominal.includes(site.panelPowerWp) ? String(site.panelPowerWp) : "custom";
     fields.panelPowerWp.value = site.panelPowerWp ?? "";
@@ -199,6 +207,7 @@
         fields.name.value = city.cidade;
         fields.latitude.value = city.lat;
         fields.longitude.value = city.lon;
+        trustedCoordinates = { latitude: city.lat, longitude: city.lon };
         cityTimezoneMissing = !city.timezone;
         if (city.timezone) fields.timezone.value = city.timezone;
         write("city-status", "Cidade selecionada. Confira os dados antes de aplicar.");
@@ -225,9 +234,8 @@
     search.setAttribute("aria-busy", "true");
     write("city-status", "Buscando cidades…");
     try {
-      const { data } = await window.EcoFlowAPI.requestJSON("/api/buscar-cidade/" + encodeURIComponent(query) + "?sugestoes=1", {
-        signal: controller.signal
-      });
+      // Direto no Open-Meteo pelo navegador; se falhar por rede, CORS ou 5xx, usa a rota do backend.
+      const data = await window.EcoFlowOpenMeteo.searchCities(query, { signal: controller.signal });
       if (lookup !== controller) return;
       if (cityCache.size >= 24) cityCache.delete(cityCache.keys().next().value);
       cityCache.set(cacheKey, { cities: data, expires: Date.now() + 300000 });
@@ -349,7 +357,7 @@
     event.preventDefault();
     if (save.disabled || !validateDraft()) return;
     try {
-      visit.apply(values(), official);
+      visit.apply(visitorValues(), official);
       fill(visit.current());
       render();
       write("feedback", "Configuração temporária aplicada. Consultando as estimativas…");

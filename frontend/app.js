@@ -393,6 +393,43 @@ function climaAntigo(clima) {
     Date.now() - Date.parse(clima?.observedAt) >= 1800000;
 }
 
+// Último resultado bom da consulta de uma cidade em Clima e previsão, por localização, só nesta aba (sessionStorage).
+const chaveClimaSalvo = "ecoflow.clima.last.v1";
+const limiteClimaSalvo = 3;
+function climasSalvos() {
+  try {
+    const salvo = JSON.parse(sessionStorage.getItem(chaveClimaSalvo));
+    return salvo && typeof salvo === "object" && !Array.isArray(salvo) ? salvo : {};
+  } catch { return {}; }
+}
+const chaveLocalizacao = (nome, lat, lon) => JSON.stringify([String(nome ?? "").trim().toLowerCase(), Number.isFinite(lat) ? lat : null, Number.isFinite(lon) ? lon : null]);
+function guardarClima(chaves, dados) {
+  try {
+    const salvos = climasSalvos(), registro = { salvoEm:new Date().toISOString(), dados };
+    for (const chave of new Set(chaves)) { delete salvos[chave]; salvos[chave] = registro; }
+    for (const antiga of Object.keys(salvos).slice(0, -limiteClimaSalvo)) delete salvos[antiga];
+    sessionStorage.setItem(chaveClimaSalvo, JSON.stringify(salvos));
+  } catch { /* Sem espaço na sessão: segue sem guardar. */ }
+}
+// Consulta a cidade e guarda o resultado; se a consulta falhar, devolve o último resultado da mesma localização marcado como antigo.
+async function consultarCidadeComReserva(url, cidade) {
+  const chave = chaveLocalizacao(cidade.nome, cidade.lat, cidade.lon);
+  try {
+    const dados = await requestJSON(url);
+    if (dados?.clima && Array.isArray(dados.previsao)) guardarClima([chave, chaveLocalizacao(dados.cidade, dados.lat, dados.lon)], dados);
+    return dados;
+  } catch (erro) {
+    const anterior = climasSalvos()[chave];
+    if (!anterior?.dados?.clima || erro.status === 404 || erro.status === 400) throw erro;
+    const limitado = erro.status === 502 && erro.retryAfter > 0;
+    const status = { source:"Open-Meteo", fetchedAt:anterior.salvoEm, observedAt:anterior.dados.clima.observedAt, stale:true,
+      status:limitado ? "rate_limited" : "failed", nextScheduledAt:null,
+      retryAt:erro.retryAfter > 0 ? new Date(Date.now() + erro.retryAfter * 1000).toISOString() : null };
+    return { ...anterior.dados, clima:{ ...anterior.dados.clima, meteorologia:status },
+      solar:anterior.dados.solar && { ...anterior.dados.solar, stale:true } };
+  }
+}
+
 function horarioClima(c) {
   const horario = c?.hora_local?.split("T");
   if (horario?.length === 2) return horario[0].split("-").reverse().join("/") + " às " + horario[1];
@@ -1425,7 +1462,7 @@ function initPrevisao() {
         } else projection = await visitor.load(atualizarSolar);
         const site = projection.installation;
         d = { ...projection, timezone: site.timezone, instalacao_nome: site.name, cidade: site.name, lat: site.latitude, lon: site.longitude };
-      } else d = await requestJSON(url);
+      } else d = cidade ? await consultarCidadeComReserva(url, cidade) : await requestJSON(url);
       if (requisicao !== requisicaoAtual) return;
       if (!Array.isArray(d.previsao)) throw new Error("Resposta de clima inválida");
       if (!cidade || temporary) usarFuso(d.timezone);
@@ -1494,7 +1531,12 @@ function initPrevisao() {
           e.status === 404 ? "Cidade não encontrada." : cidade ? `Não foi possível carregar ${cidade.nome}.` : "Não foi possível atualizar o clima.";
         textoEm("ultima-atualizacao", mensagem + (climaCarregado ? " Exibindo o último resultado." : " Tente novamente."));
         if (!climaCarregado) {
-          ["clima-desc-big","forecast-7","horarios-list","hora-vazia","impacto-vazio"].forEach(id=>textoEm(id,"Consulta indisponível."));
+          // 502 com Retry-After é o servidor reportando o limite do Open-Meteo; sem prazo, mantém a mensagem de sempre.
+          const limiteServidor = e.status === 502 && e.retryAfter > 0;
+          const aviso = limiteServidor ? "O Open-Meteo está limitando as consultas do servidor. Nova tentativa a partir de " +
+            new Intl.DateTimeFormat("pt-BR", { timeZone:fusoInstalacao, hour:"2-digit", minute:"2-digit" }).format(new Date(Date.now() + e.retryAfter * 1000))
+            : "Consulta indisponível.";
+          ["clima-desc-big","forecast-7","horarios-list","hora-vazia","impacto-vazio"].forEach(id=>textoEm(id,aviso));
         }
       }
     } finally {
@@ -1683,12 +1725,15 @@ document.addEventListener("mousedown", function(e) {
 async function buscarSugestoes(termo) {
   const versao = versaoSugestoes;
   try {
-    const { data } = await requestJSON("/api/buscar-cidade/" + encodeURIComponent(termo) + "?sugestoes=1");
+    // Direto no Open-Meteo pelo navegador; se falhar por rede, CORS ou 5xx, usa a rota do backend.
+    const data = window.EcoFlowOpenMeteo
+      ? await window.EcoFlowOpenMeteo.searchCities(termo)
+      : (await requestJSON("/api/buscar-cidade/" + encodeURIComponent(termo) + "?sugestoes=1")).data;
     if (versao !== versaoSugestoes || document.getElementById("input-cidade").value.trim() !== termo) return;
     if (!data?.length) { mostrarAvisoBusca("Nenhuma cidade encontrada."); return; }
     mostrarSugestoes(data);
   } catch(e) {
-    if (versao !== versaoSugestoes) return;
+    if (versao !== versaoSugestoes || e.name === "AbortError") return;
     // Mesmos textos de "Minha instalação"; 404 é a busca sem resultados.
     mostrarAvisoBusca(e.status === 404 ? "Nenhuma cidade encontrada."
       : e.status === 429 || e.retryAfter ? "A busca está temporariamente limitada. Aguarde e tente novamente."

@@ -630,3 +630,150 @@ test("textos compostos têm separador: observação do clima e contagem de amost
   assert.match(fs.readFileSync(path.join(__dirname, "../../frontend/geracao.html"), "utf8"), /Amostras do período: <span id="history-count">/);
   assert.match(fs.readFileSync(path.join(__dirname, "../../frontend/overview.css"), "utf8"), /#telemetry-summary:not\(\[hidden\]\)\+#urgent-alerts:not\(\[hidden\]\)::before/);
 });
+
+// ── Idade do dado quando o provedor limita (fase 1) ──
+function withSolarView(env) {
+  require("node:vm").runInContext(require("node:fs").readFileSync(path.join(__dirname, "../../frontend/solar-view.js"), "utf8"),
+    env.context, { filename:"frontend/solar-view.js" });
+  return env.context.EcoFlowSolar;
+}
+const clock = (value, zone = timezone) => new Intl.DateTimeFormat("pt-BR", { timeZone:zone, hour:"2-digit", minute:"2-digit" }).format(new Date(value));
+
+test("dado antigo começa com \"Dados de HH:MM\" (com dia e mês em outro dia) e mantém limite e próxima tentativa", () => {
+  const solarView = withSolarView(environment());
+  const now = Date.now(), old = new Date(now - 48 * 3600000);
+  const limited = { source:"Open-Meteo", stale:true, status:"rate_limited", fetchedAt:new Date(now).toISOString(),
+    retryAt:new Date(now + 3 * 3600000).toISOString() };
+  const sameDay = solarView.scheduleText(limited, timezone, "Última atualização");
+  assert.equal(sameDay[0], "Dados de " + clock(now));
+  assert.equal(sameDay[1], "Limite temporário do Open-Meteo");
+  assert.match(sameDay[2], /^Nova tentativa a partir de \d{2}\/\d{2}, \d{2}:\d{2}$/);
+  const otherDay = solarView.scheduleText({ ...limited, fetchedAt:old.toISOString() }, timezone, "Última atualização");
+  assert.match(otherDay[0], /^Dados de \d{2}\/\d{2} às \d{2}:\d{2}$/);
+  assert.equal(otherDay[0].slice(-5), clock(old));
+  // No clima, a hora da observação vale mais que a da consulta.
+  const observed = new Date(now - 20 * 60000).toISOString();
+  assert.equal(solarView.scheduleText({ ...limited, observedAt:observed }, timezone)[0], "Dados de " + clock(observed));
+  // Dado em dia continua com o texto de sempre; sem fetchedAt não há rótulo de idade.
+  assert.match(solarView.scheduleText({ ...limited, stale:false, status:"ready" }, timezone, "Última atualização")[0], /^Última atualização em \d{2}\/\d{2}/);
+  assert.equal(solarView.scheduleText({ ...limited, fetchedAt:null }, timezone).some(text => text.startsWith("Dados de")), false);
+});
+
+// Observação feita agora: "Dados de HH:MM" sem dia, já que é do mesmo dia.
+const observedClima = { cidade:"Canoas", icone:"01d", temperatura:27, descricao:"Céu limpo", umidade:50, vento:9, nebulosidade:5, fator_geracao:1,
+  observedAt:new Date().toISOString() };
+const personalizada = (name, latitude) => ({ name, panelCount:10, panelPowerWp:560, timezone, latitude, longitude:-51.18, investment:10000, tariffPerKwh:1, performanceRatio:0.85 });
+function projectionFetcher(mode) {
+  return (url, options = {}) => {
+    if (mode.fail) return Promise.resolve({ ok:false, status:mode.fail, headers:{ get:() => mode.retryAfter ?? null }, json:async () => ({}) });
+    return api([], observedClima)(url, options);
+  };
+}
+
+test("projeção do visitante: se o POST falhar, devolve o último resultado bom da sessão marcado como antigo", async () => {
+  const mode = {};
+  const env = page(undefined, projectionFetcher(mode));
+  const settings = personalizada("Canoas", -29.92);
+  const good = await env.visit.project({ ...settings, installedPowerW:5600 });
+  assert.equal(good.meteorologia.stale, false);
+  assert.equal(good.meteorologia.observedAt, observedClima.observedAt);
+  assert.equal(good.servedFromSession, undefined);
+  assert.ok(env.session.has("ecoflow.visit.last.v1"));
+  mode.fail = 502; mode.retryAfter = "10800";
+  const before = Date.now();
+  const old = await env.visit.project({ ...settings, installedPowerW:5600 });
+  assert.equal(old.servedFromSession, true);
+  for (const status of [old.meteorologia, old.previsao_meteorologia, old.solar.meteorologia]) {
+    assert.equal(status.stale, true);
+    assert.equal(status.status, "rate_limited");
+    assert.equal(status.fetchedAt, ready.fetchedAt);
+    assert.ok(Date.parse(status.retryAt) >= before + 10800000 - 1000);
+  }
+  assert.equal(old.solar.stale, true);
+  assert.equal(old.solar.current, null);
+  assert.equal(old.solar.monthlyProjectionKWh, null);
+  assert.equal(old.clima.temperatura, 27);
+  assert.equal(old.clima.meteorologia.stale, true);
+  // A mesma resposta antiga vira "Dados de HH:MM" na tela.
+  const text = withSolarView(env).scheduleText(old.clima.meteorologia, timezone, "Última atualização");
+  assert.equal(text[0], "Dados de " + clock(observedClima.observedAt));
+  assert.equal(text[1], "Limite temporário do Open-Meteo");
+  // Falha sem Retry-After: "Falha na atualização", sem prazo inventado.
+  mode.retryAfter = null; mode.fail = 500;
+  const failed = await env.visit.project({ ...settings, installedPowerW:5600 });
+  assert.equal(failed.meteorologia.status, "failed");
+  assert.equal(failed.meteorologia.retryAt, null);
+  // Outra configuração não tem resultado anterior: o erro continua chegando a quem chamou.
+  await assert.rejects(env.visit.project({ ...personalizada("Recife", -8.05), installedPowerW:5600 }), error => error.status === 500);
+});
+
+test("o último resultado guardado respeita a sessão: poucas entradas, só desta aba e removido ao restaurar", async () => {
+  const mode = {};
+  const env = page(undefined, projectionFetcher(mode));
+  for (const latitude of [-29.1, -29.2, -29.3, -29.4, -29.5]) await env.visit.project({ ...personalizada("Canoas", latitude), installedPowerW:5600 });
+  const saved = JSON.parse(env.session.get("ecoflow.visit.last.v1"));
+  assert.equal(Object.keys(saved).length, 3);
+  assert.deepEqual([...env.session.keys()].sort(), ["ecoflow.visit.last.v1"]);
+  assert.equal(env.values.size, 0);
+  env.visit.restore();
+  assert.equal(env.session.has("ecoflow.visit.last.v1"), false);
+  mode.fail = 502;
+  await assert.rejects(env.visit.project({ ...personalizada("Canoas", -29.5), installedPowerW:5600 }), error => error.status === 502);
+});
+
+const cityFetcher = mode => url => url.includes("/api/buscar-cidade/")
+  ? (mode.fail ? Promise.resolve({ ok:false, status:mode.fail, headers:{ get:() => mode.retryAfter ?? null }, json:async () => ({}) })
+    : response({ ...weather("Lisboa", 38.72, -9.14), clima:{ ...weather().clima, cidade:"Lisboa", observedAt:new Date().toISOString() } }))
+  : response(weather());
+
+test("Clima e previsão: consulta de cidade que falha mostra o último resultado da mesma localização com \"Dados de HH:MM\"", async () => {
+  const mode = {};
+  const env = environment({ fetcher:cityFetcher(mode) });
+  withSolarView(env);
+  env.context.initPrevisao();
+  await settle();
+  const input = env.document.getElementById("input-cidade");
+  input.value = "Lisboa";
+  await env.context.buscarCidade();
+  await settle();
+  assert.equal(env.document.getElementById("clima-cidade-nome").textContent, "Lisboa");
+  assert.ok(env.session.has("ecoflow.clima.last.v1"));
+  mode.fail = 502; mode.retryAfter = "7200";
+  input.value = "Lisboa";
+  await env.context.buscarCidade();
+  await settle();
+  const status = env.document.getElementById("ultima-atualizacao").textContent;
+  assert.match(status, /Dados de \d{2}:\d{2}/);
+  assert.match(status, /Limite temporário do Open-Meteo/);
+  assert.match(status, /Nova tentativa a partir de/);
+  assert.equal(env.document.getElementById("clima-cidade-nome").textContent, "Lisboa");
+  assert.notEqual(env.document.getElementById("clima-desc-big").textContent, "Consulta indisponível.");
+  assert.equal(env.document.getElementById("weather-retry").hidden, false);
+  // Outra localização, sem nada guardado, não recebe os dados de Lisboa.
+  input.value = "Recife";
+  await env.context.buscarCidade();
+  await settle();
+  assert.match(env.document.getElementById("clima-desc-big").textContent, /^O Open-Meteo está limitando/);
+});
+
+test("sem nenhum dado anterior: limite do servidor mostra a próxima tentativa; sem prazo mantém \"Consulta indisponível.\"", async () => {
+  const limited = environment({ fetcher:() => Promise.resolve({ ok:false, status:502, headers:{ get:() => "600" }, json:async () => ({}) }) });
+  limited.context.initPrevisao();
+  await settle();
+  const message = limited.document.getElementById("clima-desc-big").textContent;
+  assert.match(message, /^O Open-Meteo está limitando as consultas do servidor\. Nova tentativa a partir de \d{2}:\d{2}$/);
+  const expected = [clock(Date.now() + 600000), clock(Date.now() + 660000), clock(Date.now() + 540000)];
+  assert.ok(expected.includes(message.slice(-5)), message);
+  for (const id of ["forecast-7", "horarios-list", "hora-vazia", "impacto-vazio"]) assert.equal(limited.document.getElementById(id).textContent, message);
+  for (const status of [502, 500]) {
+    const plain = environment({ fetcher:() => Promise.resolve({ ok:false, status, headers:{ get:() => null }, json:async () => ({}) }) });
+    plain.context.initPrevisao();
+    await settle();
+    assert.equal(plain.document.getElementById("clima-desc-big").textContent, "Consulta indisponível.");
+  }
+  // O 429 do próprio servidor (limite de requisições) não é o limite do Open-Meteo.
+  const own = environment({ fetcher:() => Promise.resolve({ ok:false, status:429, headers:{ get:() => "30" }, json:async () => ({}) }) });
+  own.context.initPrevisao();
+  await settle();
+  assert.equal(own.document.getElementById("clima-desc-big").textContent, "Consulta indisponível.");
+});

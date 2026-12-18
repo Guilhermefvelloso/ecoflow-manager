@@ -63,7 +63,7 @@
               <legend><svg class="icon" aria-hidden="true"><use href="icons.svg#pin"/></svg> Localização</legend>
               <div class="installation-grid">
                 <label>Nome da instalação <input class="input-field" name="name" type="text" maxlength="120" required><small>Nome público exibido no painel. Evite informar um endereço pessoal.</small></label>
-                <label>Buscar cidade <input class="input-field" id="installation-city-search" type="search" maxlength="120" autocomplete="off" aria-controls="installation-city-results"><small>Digite ao menos três letras e selecione uma sugestão.</small></label>
+                <label>Buscar cidade <input class="input-field" id="installation-city-search" type="search" maxlength="120" autocomplete="off" aria-controls="installation-city-results"><small>Digite ao menos três letras e selecione uma sugestão. A busca de cidades é feita pelo seu navegador, direto no Open-Meteo.</small></label>
               </div>
               <p id="installation-city-status" role="status"></p>
               <ul id="installation-city-results" aria-label="Sugestões de cidade" hidden></ul>
@@ -171,6 +171,7 @@
     </form>
   </dialog>
   <script src="api-client.js"></script>
+  <script src="open-meteo.js"></script>
   <script src="visitor.js"></script>
   <script src="solar-view.js"></script>
   <script src="installation-settings.js"></script>

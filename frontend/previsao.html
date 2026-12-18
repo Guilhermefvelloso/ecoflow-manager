@@ -17,7 +17,7 @@
   <div id="app-shell"></div>
   <main id="conteudo" class="workspace">
     <header class="page-heading op-heading">
-      <div><h1>Clima e previsão</h1><p id="header-cidade">Condições meteorológicas da instalação e estimativas de geração.</p></div>
+      <div><h1>Clima e previsão</h1><p id="header-cidade">Condições meteorológicas da instalação e estimativas de geração.</p><p id="busca-privacidade">A busca de cidades é feita pelo seu navegador, direto no Open-Meteo.</p></div>
       <div class="op-search" role="search" aria-label="Previsão por cidade">
         <input class="input-field" id="input-cidade" type="search" autocomplete="off" aria-label="Cidade para consultar" placeholder="Buscar cidade…">
         <button type="button" class="op-search-btn" aria-label="Buscar cidade" onclick="buscarCidade()"><span class="op-lens" aria-hidden="true"></span></button>
@@ -75,6 +75,7 @@
     </div>
   </main>
   <script src="api-client.js"></script>
+  <script src="open-meteo.js"></script>
   <script src="visitor.js"></script>
   <script src="solar-view.js"></script>
   <script src="app.js"></script>

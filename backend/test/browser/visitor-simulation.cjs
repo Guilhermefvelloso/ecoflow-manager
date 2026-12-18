@@ -50,7 +50,7 @@ async function main() {
     await runtime.refreshMeteorology();
     const official = () => fetch(api + "/api/instalacoes").then(r=>r.json()).then(r=>r.data[0]);
     const before = await official();
-    const failures = [], external = [], writes = [];
+    const failures = [], external = [], writes = [], geocoding = [], cityRoute = [];
     assert.equal(before.performanceRatio,0.85);
     assert.equal(before.installedPowerW,2800);
     const persisted = async () => Promise.all(["measurements","maintenances","alerts","solar_estimates"].map(
@@ -61,7 +61,17 @@ async function main() {
       const context=await browser.newContext({colorScheme,viewport:{width,height},isMobile:width<500,hasTouch:width<500,
         locale:"pt-BR",timezoneId:"America/Sao_Paulo",reducedMotion:"reduce"});
       await context.addInitScript(base => { window.ECOFLOW_BACKEND=base; },api);
-      context.on("request",r=>{ if(new URL(r.url()).hostname.endsWith("open-meteo.com")) external.push(r.url()); });
+      // Única chamada direta permitida ao Open-Meteo: GET em geocoding-api.open-meteo.com/v1/search (busca de cidades),
+      // atendida pela mesma fixture do backend, sem provedor real. Qualquer outro host ou caminho do Open-Meteo é proibido.
+      const searchOnly = r => { const u=new URL(r.url()); return u.hostname==="geocoding-api.open-meteo.com" && u.pathname==="/v1/search" && r.method()==="GET"; };
+      await context.route(url => url.hostname.endsWith("open-meteo.com"), route => {
+        const r=route.request();
+        if (!searchOnly(r)) { external.push(r.method()+" "+r.url()); return route.abort(); }
+        geocoding.push(r.url());
+        return route.fulfill({status:200,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify(visitorWeatherPayload(r.url()))});
+      });
+      context.on("request",r=>{ if(new URL(r.url()).hostname.endsWith("open-meteo.com") && !searchOnly(r)) external.push(r.method()+" "+r.url());
+        if(r.url().startsWith(api+"/api/buscar-cidade/")) cityRoute.push(r.url()); });
       context.on("request", r => {
         if (r.url().startsWith(api+"/api/") && !["GET","OPTIONS"].includes(r.method()))
           writes.push(new URL(r.url()).pathname);
@@ -234,6 +244,10 @@ async function main() {
     assert.deepEqual([...new Set(writes)].sort(),["/api/estimativas/personalizadas"]);
     assert.equal(calls.length,count);
     assert.deepEqual(external,[]);
+    // A busca de cidades saiu do navegador, sem cabeçalhos próprios, e não passou pela rota do backend.
+    assert.ok(geocoding.length>=2);
+    assert.ok(geocoding.every(url=>new URL(url).searchParams.get("count")==="5"));
+    assert.deepEqual(cityRoute,[]);
     assert.deepEqual(failures,[]);
     console.log(JSON.stringify({ok:true,mode:runtime.getMode(),providerCallsBefore:count,providerCallsAfter:calls.length,
       browserErrors:failures,official:[before.name,before.installedPowerW,before.performanceRatio],simulated:{sunny,cloudy,fault,cloudyB,officialSunny}}));

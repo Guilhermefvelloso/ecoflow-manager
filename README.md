@@ -4,7 +4,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Testes](https://img.shields.io/badge/Testes-205%20aprovados-2EA44F?style=for-the-badge)
+![Testes](https://img.shields.io/badge/Testes-220%20aprovados-2EA44F?style=for-the-badge)
 
 **Da luz aos dados — inteligência aplicada à energia solar.**
 
@@ -124,7 +124,7 @@ A sessão personalizada atualiza as estimativas energéticas e financeiras e ide
 - Cache regional persistente, deduplicação, agendamento centralizado e recuperação de dados após reinício.
 - Logs de diagnóstico sem exposição de valores sensíveis.
 - Migrations versionadas e permissões específicas no PostgreSQL.
-- **205 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
+- **220 testes automatizados aprovados** na validação local, incluindo integração com PostgreSQL 17 isolado.
 - Validação com Playwright das sete telas de gestão e da apresentação em desktop e celular.
 
 A disponibilidade da fonte meteorológica depende de seus limites e da infraestrutura utilizada; o sistema preserva os últimos dados válidos e sinaliza atrasos.

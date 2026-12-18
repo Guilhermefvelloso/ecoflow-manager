@@ -21,6 +21,13 @@
     const time = value => new Intl.DateTimeFormat("pt-BR", {
       timeZone: timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
     }).format(new Date(value));
+    // Dado antigo: informa a idade do que está na tela ("Dados de 14:30", ou "Dados de 17/12 às 14:30" se for de outro dia).
+    const age = value => {
+      const day = at => new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(at);
+      const clock = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+      return "Dados de " + (day(new Date(value)) === day(new Date()) ? clock : new Intl.DateTimeFormat("pt-BR", {
+        timeZone: timezone, day: "2-digit", month: "2-digit" }).format(new Date(value)) + " às " + clock);
+    };
     const labels = {
       rate_limited: "Limite temporário do Open-Meteo",
       public_limited: "Limite diário de consultas públicas atingido",
@@ -30,7 +37,7 @@
       awaiting_compatible: "Atualizando a base meteorológica da instalação",
     };
     return [
-      status.fetchedAt ? updated + " em " + time(status.fetchedAt) : "",
+      status.fetchedAt ? (status.stale ? age(status.observedAt ?? status.fetchedAt) : updated + " em " + time(status.fetchedAt)) : "",
       status.nextScheduledAt && !(compact && status.retryAt) ? "Próxima atualização programada: " + time(status.nextScheduledAt) : "",
       labels[status.status],
       status.awaitingCompatible && status.status !== "awaiting_compatible" && !compact ? "Aguardando dados da localização ou orientação atual" : "",

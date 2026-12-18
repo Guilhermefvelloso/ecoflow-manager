@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../frontend/app.js"), "utf8");
 const visitSource = fs.readFileSync(path.join(__dirname, "../../frontend/visitor.js"), "utf8");
 const clientSource = fs.readFileSync(path.join(__dirname, "../../frontend/api-client.js"), "utf8");
+const openMeteoSource = fs.readFileSync(path.join(__dirname, "../../frontend/open-meteo.js"), "utf8");
 const seriesSource = fs.readFileSync(path.join(__dirname, "../../frontend/simulation-series.js"), "utf8");
 
 // DOM mínimo: captura os pontos de inserção e o ciclo dos gráficos, sem rede ou dependências.
@@ -118,6 +119,7 @@ function environment({ storage = {}, session = new Map(), fetcher, hostname = "l
   context.window = context;
   vm.createContext(context);
   vm.runInContext(clientSource, context, { filename:"frontend/api-client.js" });
+  vm.runInContext(openMeteoSource, context, { filename:"frontend/open-meteo.js" });
   vm.runInContext(visitSource, context, { filename:"frontend/visitor.js" });
   vm.runInContext(seriesSource, context, { filename:"frontend/simulation-series.js" });
   vm.runInContext(source, context, { filename:"frontend/app.js" });
@@ -270,7 +272,7 @@ test("consulta cidade explicitamente e preserva seleção sem novas chamadas aut
 });
 
 test("Enter seleciona sugestão uma única vez com as coordenadas corretas", async () => {
-  const env = environment({ fetcher:url => url.includes("sugestoes=1")
+  const env = environment({ fetcher:url => url.includes("geocoding-api") ? Promise.reject(new TypeError("Failed to fetch")) : url.includes("sugestoes=1")
     ? response({ data:[{ cidade:"Santa Maria, Rio Grande do Sul", country:"Brasil", lat:-29.68, lon:-53.8 }] })
     : response(url.includes("/api/buscar-cidade/") ? weather("Santa Maria, Rio Grande do Sul", -29.68, -53.8) : weather()) });
   env.context.initPrevisao();
@@ -306,7 +308,7 @@ test("resposta atrasada da instalação não sobrescreve a cidade escolhida", as
 });
 
 test("digitar outro termo remove sugestões antigas antes do debounce", async () => {
-  const env = environment({ fetcher:url => url.includes("sugestoes=1")
+  const env = environment({ fetcher:url => url.includes("geocoding-api") ? Promise.reject(new TypeError("Failed to fetch")) : url.includes("sugestoes=1")
     ? response({ data:[{ cidade:"Santa Maria, RS", lat:-29.68, lon:-53.8 }] })
     : response(weather()) });
   env.context.initPrevisao();
